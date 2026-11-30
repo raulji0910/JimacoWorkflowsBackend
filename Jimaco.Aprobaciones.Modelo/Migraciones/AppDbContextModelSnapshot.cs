@@ -1181,6 +1181,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<DateTime?>("FechaEscrituraWO")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("FechaSolicitudComprobanteEgreso")
+                        .HasColumnType("datetime2");
+
                     b.Property<int?>("IdAsientoContableOrigen")
                         .HasColumnType("int");
 

@@ -435,6 +435,7 @@ public class InstanciaDocumentoService(
                     // Sincronizador. Lo que se pospone es la NOTIFICACIÓN al paso siguiente (ver
                     // NotificarSegunAccionAsync), hasta que el comprobante realmente llegue.
                     instancia.NumeroComprobanteEgresoSolicitado = dto.NumeroComprobanteEgreso.Trim();
+                    instancia.FechaSolicitudComprobanteEgreso = timeProvider.GetUtcNow().UtcDateTime;
                     instancia.PendienteBusquedaComprobanteEgresoWO = true;
                     instancia.ConflictoComprobanteEgresoWO = null;
                 }
@@ -1154,6 +1155,12 @@ public class InstanciaDocumentoService(
         return contables.Count;
     }
 
+    /// <summary>Minutos en que un CE no encontrado todavía NO es conflicto (el Sincronizador de Ferrealiados corre cada 10 min).</summary>
+    public static readonly TimeSpan GraciaBusquedaComprobanteEgreso = TimeSpan.FromMinutes(30);
+
+    /// <summary>Hasta cuándo se sigue buscando un CE no encontrado (con el aviso rojo puesto).</summary>
+    public static readonly TimeSpan LimiteBusquedaComprobanteEgreso = TimeSpan.FromDays(7);
+
     public async Task ReportarConflictoComprobanteEgresoAsync(int instanciaDocumentoId, string mensaje, CancellationToken ct = default)
     {
         var instancia = await db.InstanciasDocumento.FirstOrDefaultAsync(i => i.Id == instanciaDocumentoId, ct)
@@ -1165,9 +1172,31 @@ public class InstanciaDocumentoService(
         // que Contabilidad corrija el número y vuelva a aprobar (lo que llama de nuevo a
         // EjecutarAccionAsync y reactiva PendienteBusquedaComprobanteEgresoWO).
         var numeroSolicitado = instancia.NumeroComprobanteEgresoSolicitado;
-        instancia.PendienteBusquedaComprobanteEgresoWO = false;
-        instancia.ConflictoComprobanteEgresoWO = mensaje;
+
+        // Reintento (2026-11-30, caso OC Ferrealiados 1568 / CE 567): Contabilidad aprobó en el portal
+        // con el CE abierto en WO pero sin terminar de grabar; el Sincronizador no lo encontró y,
+        // como antes se sacaba de la cola a la primera, nunca volvió a buscarlo. Ahora:
+        //  - los primeros minutos NO es conflicto: sigue en la cola sin aviso;
+        //  - después sale el aviso rojo (y el correo, UNA vez), pero se sigue buscando en cada corrida
+        //    — si aparece, AdjuntarComprobanteEgresoAsync limpia el aviso solo;
+        //  - pasados unos días se deja de buscar (número mal escrito que nadie corrigió).
+        // Pedidos de antes de este cambio (sin fecha) siguen la regla vieja: se sacan de la cola.
+        var ahora = timeProvider.GetUtcNow().UtcDateTime;
+        var edad = instancia.FechaSolicitudComprobanteEgreso is DateTime pedido ? ahora - pedido : TimeSpan.MaxValue;
+        if (edad < GraciaBusquedaComprobanteEgreso)
+            return;
+
+        var yaAvisado = instancia.ConflictoComprobanteEgresoWO is not null;
+        var sigueBuscando = edad < LimiteBusquedaComprobanteEgreso;
+        var texto = sigueBuscando
+            ? $"{mensaje} Se sigue buscando solo: si el comprobante ya quedó grabado en World Office, este aviso desaparece en la próxima revisión."
+            : mensaje;
+        instancia.PendienteBusquedaComprobanteEgresoWO = sigueBuscando;
+        instancia.ConflictoComprobanteEgresoWO = texto.Length <= 500 ? texto : texto[..500];
         await db.SaveChangesAsync(ct);
+
+        if (yaAvisado)
+            return;
 
         // A diferencia de un conflicto de escritura en WO (que queda visible pero mudo, ver
         // ReportarConflictoWOAsync), acá SÍ avisamos — a quien tiene el documento ahora (ej.
