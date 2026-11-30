@@ -133,9 +133,15 @@ public record FiltroHistorialCajaDto(
     int Pagina = 1,
     int TamanoPagina = 50);
 
-/// <summary>Paso de un flujo activo de OC de la empresa: el administrador marca cuál se paga con la caja (exige giro al aprobar).</summary>
-public record PasoPagoCajaDto(int PasoId, string Flujo, int Orden, string Paso, bool RequiereGiroCaja, int OrdenesEnElPaso);
+/// <summary>
+/// Flujo de OC de contado con tope de valor (ej. "OC Contado hasta $300.000"): el administrador elige
+/// en qué paso se entrega el efectivo de la caja (ahí se exige el giro para aprobar), o ninguno.
+/// </summary>
+public record FlujoPagoCajaDto(int FlujoId, string Flujo, decimal? ValorMaximo, int? PasoPagoId, IReadOnlyList<PasoFlujoCajaDto> Pasos);
 
-public record MarcarPasoPagoCajaDto(bool RequiereGiroCaja);
+public record PasoFlujoCajaDto(int PasoId, int Orden, string Nombre, int OrdenesEnElPaso);
+
+/// <summary>Null = las OC de este flujo no se pagan con la caja.</summary>
+public record ElegirPasoPagoCajaDto(int? PasoId);
 
 public record HistorialCajaDto(IReadOnlyList<MovimientoCajaDto> Movimientos, int Total, decimal TotalEntradas, decimal TotalSalidas);

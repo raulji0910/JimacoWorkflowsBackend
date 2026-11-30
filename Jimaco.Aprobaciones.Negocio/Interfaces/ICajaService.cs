@@ -9,8 +9,8 @@ public interface ICajaService
     Task<CajaResumenDto> ObtenerAsync(int cajaId, int usuarioId, CancellationToken ct = default);
     Task<CajaResumenDto> ActualizarAsync(int cajaId, ActualizarCajaDto dto, int usuarioId, CancellationToken ct = default);
 
-    Task<IReadOnlyList<PasoPagoCajaDto>> ListarPasosPagoAsync(int cajaId, int usuarioId, CancellationToken ct = default);
-    Task<PasoPagoCajaDto> MarcarPasoPagoAsync(int cajaId, int pasoId, MarcarPasoPagoCajaDto dto, int usuarioId, CancellationToken ct = default);
+    Task<IReadOnlyList<FlujoPagoCajaDto>> ListarFlujosPagoAsync(int cajaId, int usuarioId, CancellationToken ct = default);
+    Task<FlujoPagoCajaDto> ElegirPasoPagoAsync(int cajaId, int flujoId, ElegirPasoPagoCajaDto dto, int usuarioId, CancellationToken ct = default);
 
     Task<IReadOnlyList<ConceptoCajaDto>> ListarConceptosAsync(int cajaId, int usuarioId, CancellationToken ct = default);
     Task<ConceptoCajaDto> CrearConceptoAsync(int cajaId, GuardarConceptoCajaDto dto, int usuarioId, CancellationToken ct = default);

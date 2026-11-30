@@ -31,13 +31,13 @@ public class CajasController(ICajaService cajaService) : ControllerBase
 
     // ---- Pasos de OC que se pagan con la caja ----
 
-    [HttpGet("{cajaId:int}/pasos-pago")]
-    public async Task<ActionResult<IReadOnlyList<PasoPagoCajaDto>>> PasosPago(int cajaId, CancellationToken ct) =>
-        Ok(await cajaService.ListarPasosPagoAsync(cajaId, UsuarioActualId, ct));
+    [HttpGet("{cajaId:int}/flujos-pago")]
+    public async Task<ActionResult<IReadOnlyList<FlujoPagoCajaDto>>> FlujosPago(int cajaId, CancellationToken ct) =>
+        Ok(await cajaService.ListarFlujosPagoAsync(cajaId, UsuarioActualId, ct));
 
-    [HttpPut("{cajaId:int}/pasos-pago/{pasoId:int}")]
-    public async Task<ActionResult<PasoPagoCajaDto>> MarcarPasoPago(int cajaId, int pasoId, MarcarPasoPagoCajaDto dto, CancellationToken ct) =>
-        Ok(await cajaService.MarcarPasoPagoAsync(cajaId, pasoId, dto, UsuarioActualId, ct));
+    [HttpPut("{cajaId:int}/flujos-pago/{flujoId:int}")]
+    public async Task<ActionResult<FlujoPagoCajaDto>> ElegirPasoPago(int cajaId, int flujoId, ElegirPasoPagoCajaDto dto, CancellationToken ct) =>
+        Ok(await cajaService.ElegirPasoPagoAsync(cajaId, flujoId, dto, UsuarioActualId, ct));
 
     // ---- Conceptos ----
 

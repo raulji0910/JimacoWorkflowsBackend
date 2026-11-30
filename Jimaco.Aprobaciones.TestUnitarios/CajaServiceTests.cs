@@ -54,7 +54,7 @@ public class CajaServiceTests
     {
         var tipo = db.TiposDocumento.FirstOrDefault(t => t.Empresa == empresa && t.PrefijoWorldOffice == "OC")
                    ?? db.TiposDocumento.Add(new TipoDocumento { Nombre = $"Orden de Compra {empresa}", PrefijoWorldOffice = "OC", Empresa = empresa }).Entity;
-        var flujo = new DefinicionFlujo { Nombre = "OC Contado hasta $300.000", TipoDocumento = tipo, Activo = true, FormaDePagoRequerida = "Contado" };
+        var flujo = new DefinicionFlujo { Nombre = "OC Contado hasta $300.000", TipoDocumento = tipo, Activo = true, FormaDePagoRequerida = "Contado", ValorMaximo = 300_000 };
         var comercial = new PasoFlujo { Nombre = "Aprobacion comercial", Orden = 1, DefinicionFlujo = flujo };
         var asistente = new PasoFlujo { Nombre = "Entrega Asistente Gerencia", Orden = 2, DefinicionFlujo = flujo, RequiereGiroCajaAlAprobar = true };
         var transporte = new PasoFlujo { Nombre = "Recogida Transporte", Orden = 3, DefinicionFlujo = flujo };
@@ -313,21 +313,31 @@ public class CajaServiceTests
     }
 
     [Fact]
-    public async Task MarcarPasoDePago_SoloPasosDeOcDeLaEmpresaDeLaCaja()
+    public async Task ElegirPasoDePago_UnSoloPasoPorFlujoYSoloFlujosDeContadoConTope()
     {
         var c = Crear();
-        var (paso, _) = CrearOc(c.Db, 100_000);
-        paso.RequiereGiroCajaAlAprobar = false;
+        var (asistente, oc) = CrearOc(c.Db, 100_000);
+        var flujoId = oc.DefinicionFlujoId;
+        var comercial = c.Db.PasosFlujo.Single(p => p.DefinicionFlujoId == flujoId && p.Orden == 1);
+        // Un flujo de contado SIN tope (más de $300.000) no aparece.
+        c.Db.DefinicionesFlujo.Add(new DefinicionFlujo { Nombre = "OC Contado mayor a $300.000", TipoDocumentoId = oc.TipoDocumentoId, Activo = true,
+            FormaDePagoRequerida = "Contado", ValorMinimo = 300_001, Pasos = [new PasoFlujo { Nombre = "Entrega Asistente Gerencia (pago contado)", Orden = 1 }] });
         c.Db.SaveChanges();
 
-        var pasos = await c.Servicio.ListarPasosPagoAsync(CajaJimaco, Admin);
-        Assert.Equal(3, pasos.Count);
-        var marcado = await c.Servicio.MarcarPasoPagoAsync(CajaJimaco, paso.Id, new(true), Admin);
-        Assert.True(marcado.RequiereGiroCaja);
-        Assert.Equal(1, marcado.OrdenesEnElPaso);
+        var flujo = Assert.Single(await c.Servicio.ListarFlujosPagoAsync(CajaJimaco, Admin));
+        Assert.Equal(asistente.Id, flujo.PasoPagoId);
+        Assert.Equal(3, flujo.Pasos.Count);
+        Assert.Equal(1, flujo.Pasos.Single(p => p.PasoId == asistente.Id).OrdenesEnElPaso);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.MarcarPasoPagoAsync(CajaFerrealiados, paso.Id, new(true), Admin));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.MarcarPasoPagoAsync(CajaJimaco, paso.Id, new(false), Girador));
+        var cambiado = await c.Servicio.ElegirPasoPagoAsync(CajaJimaco, flujoId, new(comercial.Id), Admin);
+        Assert.Equal(comercial.Id, cambiado.PasoPagoId);
+        Assert.Equal(1, c.Db.PasosFlujo.AsNoTracking().Count(p => p.DefinicionFlujoId == flujoId && p.RequiereGiroCajaAlAprobar));
+
+        var ninguno = await c.Servicio.ElegirPasoPagoAsync(CajaJimaco, flujoId, new(null), Admin);
+        Assert.Null(ninguno.PasoPagoId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.ElegirPasoPagoAsync(CajaFerrealiados, flujoId, new(asistente.Id), Admin));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.ElegirPasoPagoAsync(CajaJimaco, flujoId, new(asistente.Id), Girador));
     }
 
     // ---------------- Personas, conceptos, recordatorios ----------------

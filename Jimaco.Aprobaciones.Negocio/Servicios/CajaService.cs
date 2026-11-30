@@ -81,43 +81,58 @@ public partial class CajaService(
 
     // ================= Pasos de OC que se pagan con la caja =================
 
-    public async Task<IReadOnlyList<PasoPagoCajaDto>> ListarPasosPagoAsync(int cajaId, int usuarioId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<FlujoPagoCajaDto>> ListarFlujosPagoAsync(int cajaId, int usuarioId, CancellationToken ct = default)
     {
         var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
-        return await PasosDeLaEmpresa(caja.Empresa)
-            .OrderBy(p => p.DefinicionFlujo.Nombre).ThenBy(p => p.Orden)
-            .Select(p => new PasoPagoCajaDto(p.Id, p.DefinicionFlujo.Nombre, p.Orden, p.Nombre, p.RequiereGiroCajaAlAprobar,
-                db.InstanciasDocumento.Count(i => i.PasoActualId == p.Id && i.Estado == EstadoInstanciaDocumento.EnProceso)))
+        var flujos = await FlujosDeLaCaja(caja.Empresa)
+            .Include(f => f.Pasos)
+            .OrderBy(f => f.Nombre)
             .ToListAsync(ct);
+        var pasoIds = flujos.SelectMany(f => f.Pasos).Select(p => p.Id).ToList();
+        var ordenesPorPaso = await db.InstanciasDocumento.AsNoTracking()
+            .Where(i => i.Estado == EstadoInstanciaDocumento.EnProceso && i.PasoActualId != null && pasoIds.Contains(i.PasoActualId.Value))
+            .GroupBy(i => i.PasoActualId!.Value)
+            .Select(g => new { PasoId = g.Key, N = g.Count() })
+            .ToDictionaryAsync(x => x.PasoId, x => x.N, ct);
+        return flujos.Select(f => new FlujoPagoCajaDto(f.Id, f.Nombre, f.ValorMaximo,
+            f.Pasos.Where(p => p.RequiereGiroCajaAlAprobar).OrderBy(p => p.Orden).Select(p => (int?)p.Id).FirstOrDefault(),
+            f.Pasos.OrderBy(p => p.Orden).Select(p => new PasoFlujoCajaDto(p.Id, p.Orden, p.Nombre, ordenesPorPaso.GetValueOrDefault(p.Id))).ToList()))
+            .ToList();
     }
 
     /// <summary>
-    /// Marca/desmarca el paso que se paga con la caja (los flujos no se editan, se versionan — por eso
-    /// esto va aparte). Al marcarlo, las OC que YA están en ese paso también van a exigir giro.
+    /// Elige en qué paso del flujo se entrega el efectivo de la caja (uno solo, o ninguno). Los flujos no
+    /// se editan, se versionan — por eso esto va aparte. Las OC que YA están en ese paso también van a
+    /// exigir giro.
     /// </summary>
-    public async Task<PasoPagoCajaDto> MarcarPasoPagoAsync(int cajaId, int pasoId, MarcarPasoPagoCajaDto dto, int usuarioId, CancellationToken ct = default)
+    public async Task<FlujoPagoCajaDto> ElegirPasoPagoAsync(int cajaId, int flujoId, ElegirPasoPagoCajaDto dto, int usuarioId, CancellationToken ct = default)
     {
         var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
-        var paso = await db.PasosFlujo.Include(p => p.DefinicionFlujo).ThenInclude(f => f.TipoDocumento)
-            .FirstOrDefaultAsync(p => p.Id == pasoId, ct)
-            ?? throw new KeyNotFoundException("No se encontró el paso.");
-        if (paso.DefinicionFlujo.TipoDocumento.Empresa != caja.Empresa)
-            throw new InvalidOperationException($"Ese paso es de un flujo de {paso.DefinicionFlujo.TipoDocumento.Empresa.Nombre()}.");
-        if (!paso.DefinicionFlujo.Activo || paso.DefinicionFlujo.FormaDePagoRequerida != FormaPagoContado)
-            throw new InvalidOperationException("Solo se pueden marcar pasos de flujos activos de contado.");
-        paso.RequiereGiroCajaAlAprobar = dto.RequiereGiroCaja;
+        var flujo = await db.DefinicionesFlujo.Include(f => f.Pasos).Include(f => f.TipoDocumento)
+            .FirstOrDefaultAsync(f => f.Id == flujoId, ct)
+            ?? throw new KeyNotFoundException("No se encontró el flujo.");
+        if (flujo.TipoDocumento.Empresa != caja.Empresa)
+            throw new InvalidOperationException($"Ese flujo es de {flujo.TipoDocumento.Empresa.Nombre()}.");
+        if (!flujo.Activo || flujo.FormaDePagoRequerida != FormaPagoContado || flujo.ValorMaximo is null)
+            throw new InvalidOperationException("Solo se paga con la caja en flujos activos de contado con valor máximo (ej. hasta $300.000).");
+        if (dto.PasoId is { } pasoId && flujo.Pasos.All(p => p.Id != pasoId))
+            throw new InvalidOperationException("Ese paso no es de este flujo.");
+
+        foreach (var paso in flujo.Pasos)
+            paso.RequiereGiroCajaAlAprobar = paso.Id == dto.PasoId;
         await GuardarAsync(ct);
-        return (await ListarPasosPagoAsync(cajaId, usuarioId, ct)).First(p => p.PasoId == pasoId);
+        return (await ListarFlujosPagoAsync(cajaId, usuarioId, ct)).First(f => f.FlujoId == flujoId);
     }
 
     /// <summary>
-    /// Pasos de los flujos activos DE CONTADO de la empresa: el efectivo de la caja solo paga OC de contado.
+    /// Flujos activos de CONTADO con valor máximo de la empresa (ej. "OC Contado hasta $300.000"): la caja
+    /// menor solo paga esas OC; las de más de $300.000 van por giro bancario aunque se redirijan a contado.
     /// (No se filtra por el prefijo "OC": en QA la Orden de Compra usa un prefijo de prueba.)
     /// </summary>
-    private IQueryable<PasoFlujo> PasosDeLaEmpresa(Empresa empresa) =>
-        db.PasosFlujo.AsNoTracking()
-            .Where(p => p.DefinicionFlujo.Activo && p.DefinicionFlujo.TipoDocumento.Empresa == empresa
-                        && p.DefinicionFlujo.FormaDePagoRequerida == FormaPagoContado);
+    private IQueryable<DefinicionFlujo> FlujosDeLaCaja(Empresa empresa) =>
+        db.DefinicionesFlujo.AsNoTracking()
+            .Where(f => f.Activo && f.TipoDocumento.Empresa == empresa
+                        && f.FormaDePagoRequerida == FormaPagoContado && f.ValorMaximo != null);
 
     private const string FormaPagoContado = "Contado";
 
