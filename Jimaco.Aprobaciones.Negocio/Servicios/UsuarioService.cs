@@ -15,7 +15,52 @@ public class UsuarioService(AppDbContext db) : IUsuarioService
             .OrderBy(u => u.Nombre)
             .ToListAsync(ct);
 
-        return usuarios.Select(MapearDto).ToList();
+        var idsTercero = usuarios.Where(u => u.IdTerceroWO != null).Select(u => u.IdTerceroWO!.Value).Distinct().ToList();
+        var terceros = await db.TercerosWO.AsNoTracking()
+            .Where(t => idsTercero.Contains(t.IdTerceroWO))
+            .ToDictionaryAsync(t => t.IdTerceroWO, ct);
+
+        return usuarios.Select(u => MapearDto(u) with
+        {
+            TerceroWONombre = u.IdTerceroWO is { } id && terceros.TryGetValue(id, out var t) ? t.Nombre : null,
+            TerceroWOIdentificacion = u.IdTerceroWO is { } id2 && terceros.TryGetValue(id2, out var t2) ? t2.Identificacion : null
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<TerceroUsuarioDto>> BuscarTercerosWOAsync(string? texto, CancellationToken ct = default)
+    {
+        var palabras = (texto ?? "").Trim().ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (palabras.Length == 0) return [];
+        var buscado = (texto ?? "").Trim();
+        var consulta = db.TercerosWO.AsNoTracking().AsQueryable();
+        foreach (var palabra in palabras)
+            consulta = consulta.Where(t => t.Nombre.ToUpper().Contains(palabra) || t.Identificacion.StartsWith(palabra));
+        return await consulta
+            .OrderBy(t => t.Identificacion == buscado ? 0 : 1)
+            .ThenBy(t => t.Nombre)
+            .Take(20)
+            .Select(t => new TerceroUsuarioDto(t.IdTerceroWO, t.Identificacion, t.Nombre))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Quien tiene un rol que crea cotizaciones necesita los DOS datos de WO (caso real 2026-11-30: Yazmín
+    /// tenía el usuario de WO pero no el tercero, y se enteró al enviar la cotización): el usuario con el
+    /// que se graba el documento y la persona que sale como "Elaborado por". El tercero, si viene, tiene
+    /// que existir en el catálogo de WO del portal.
+    /// </summary>
+    private async Task ValidarDatosWorldOfficeAsync(IReadOnlyList<Rol> roles, string? usuarioWO, int? idTerceroWO, CancellationToken ct)
+    {
+        if (idTerceroWO is { } id && await db.TercerosWO.AnyAsync(ct) && !await db.TercerosWO.AnyAsync(t => t.IdTerceroWO == id, ct))
+            throw new InvalidOperationException($"La persona de World Office {id} no existe en el catálogo de WO. Búscala por nombre o cédula.");
+
+        var rolCotizaciones = roles.FirstOrDefault(r => r.Activo && r.PuedeCrearCotizaciones);
+        if (rolCotizaciones is null) return;
+        var faltan = new List<string>();
+        if (string.IsNullOrWhiteSpace(usuarioWO)) faltan.Add("el usuario de World Office");
+        if (idTerceroWO is not > 0) faltan.Add("la persona de World Office (\"Elaborado por\")");
+        if (faltan.Count > 0)
+            throw new InvalidOperationException($"El rol \"{rolCotizaciones.Nombre}\" crea cotizaciones en World Office: falta {string.Join(" y ", faltan)}.");
     }
 
     public async Task<UsuarioDto> CrearAsync(CrearUsuarioDto dto, CancellationToken ct = default)
@@ -26,6 +71,7 @@ public class UsuarioService(AppDbContext db) : IUsuarioService
         var roles = await db.Roles.Where(r => dto.RolesIds.Contains(r.Id)).ToListAsync(ct);
         if (roles.Count != dto.RolesIds.Distinct().Count())
             throw new InvalidOperationException("Uno o más roles indicados no existen.");
+        await ValidarDatosWorldOfficeAsync(roles, dto.UsuarioWO, dto.IdTerceroWO, ct);
 
         var usuario = new Usuario
         {
@@ -65,6 +111,7 @@ public class UsuarioService(AppDbContext db) : IUsuarioService
         var roles = await db.Roles.Where(r => dto.RolesIds.Contains(r.Id)).ToListAsync(ct);
         if (roles.Count != dto.RolesIds.Distinct().Count())
             throw new InvalidOperationException("Uno o más roles indicados no existen.");
+        await ValidarDatosWorldOfficeAsync(roles, dto.UsuarioWO, dto.IdTerceroWO, ct);
 
         usuario.Nombre = dto.Nombre;
         usuario.Email = dto.Email;

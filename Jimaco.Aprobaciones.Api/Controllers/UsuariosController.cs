@@ -18,6 +18,12 @@ public class UsuariosController(IUsuarioService usuarioService) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<UsuarioDto>>> Listar(CancellationToken ct) =>
         Ok(await usuarioService.ListarAsync(ct));
 
+    /// <summary>Personas (terceros) de World Office por nombre o cédula, para "Elaborado por" del modal de usuario.</summary>
+    [HttpGet("terceros-wo")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<IReadOnlyList<TerceroUsuarioDto>>> BuscarTercerosWO([FromQuery] string? buscar, CancellationToken ct) =>
+        Ok(await usuarioService.BuscarTercerosWOAsync(buscar, ct));
+
     [HttpPost]
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult<UsuarioDto>> Crear(CrearUsuarioDto dto, CancellationToken ct) =>
