@@ -63,6 +63,12 @@ public class ConceptoCaja
     public required string Nombre { get; set; }
 
     public bool Activo { get; set; } = true;
+
+    /// <summary>
+    /// Concepto fijo de los giros que pagan OC de contado ("PAGO ORDEN DE COMPRA"): uno por caja, lo pone
+    /// el sistema solo al marcar OC en el giro y no se elige a mano para un giro sin OC.
+    /// </summary>
+    public bool EsPagoOrdenCompra { get; set; }
 }
 
 /// <summary>

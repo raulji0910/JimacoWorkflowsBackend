@@ -93,8 +93,25 @@ public partial class CajaService(
         return await db.ConceptosCaja.AsNoTracking()
             .Where(c => c.CajaId == cajaId)
             .OrderByDescending(c => c.Activo).ThenBy(c => c.Nombre)
-            .Select(c => new ConceptoCajaDto(c.Id, c.Nombre, c.Activo))
+            .Select(c => new ConceptoCajaDto(c.Id, c.Nombre, c.Activo, c.EsPagoOrdenCompra))
             .ToListAsync(ct);
+    }
+
+    public const string NombreConceptoPagoOrdenCompra = "PAGO ORDEN DE COMPRA";
+
+    /// <summary>Concepto fijo de pago de OC de la caja; si no existe (caja nueva) lo crea, o marca uno con ese nombre.</summary>
+    private async Task<ConceptoCaja> ConceptoPagoOrdenCompraAsync(int cajaId, CancellationToken ct)
+    {
+        var concepto = await db.ConceptosCaja.FirstOrDefaultAsync(c => c.CajaId == cajaId && c.EsPagoOrdenCompra, ct)
+            ?? await db.ConceptosCaja.FirstOrDefaultAsync(c => c.CajaId == cajaId && c.Nombre == NombreConceptoPagoOrdenCompra, ct);
+        if (concepto is null)
+        {
+            concepto = new ConceptoCaja { CajaId = cajaId, Nombre = NombreConceptoPagoOrdenCompra };
+            db.ConceptosCaja.Add(concepto);
+        }
+        concepto.EsPagoOrdenCompra = true;
+        concepto.Activo = true;
+        return concepto;
     }
 
     public async Task<ConceptoCajaDto> CrearConceptoAsync(int cajaId, GuardarConceptoCajaDto dto, int usuarioId, CancellationToken ct = default)
@@ -106,7 +123,7 @@ public partial class CajaService(
         var concepto = new ConceptoCaja { CajaId = cajaId, Nombre = nombre, Activo = dto.Activo };
         db.ConceptosCaja.Add(concepto);
         await GuardarAsync(ct);
-        return new ConceptoCajaDto(concepto.Id, concepto.Nombre, concepto.Activo);
+        return new ConceptoCajaDto(concepto.Id, concepto.Nombre, concepto.Activo, concepto.EsPagoOrdenCompra);
     }
 
     public async Task<ConceptoCajaDto> ActualizarConceptoAsync(int cajaId, int conceptoId, GuardarConceptoCajaDto dto, int usuarioId, CancellationToken ct = default)
@@ -117,10 +134,12 @@ public partial class CajaService(
         var nombre = NormalizarNombre(dto.Nombre, "El nombre del concepto", 100);
         if (await db.ConceptosCaja.AnyAsync(c => c.CajaId == cajaId && c.Id != conceptoId && c.Nombre == nombre, ct))
             throw new InvalidOperationException($"Ya existe el concepto \"{nombre}\" en esta caja.");
+        if (concepto.EsPagoOrdenCompra && !dto.Activo)
+            throw new InvalidOperationException("Este concepto lo usa el sistema para los giros que pagan OC: no se puede desactivar.");
         concepto.Nombre = nombre;
         concepto.Activo = dto.Activo;
         await GuardarAsync(ct);
-        return new ConceptoCajaDto(concepto.Id, concepto.Nombre, concepto.Activo);
+        return new ConceptoCajaDto(concepto.Id, concepto.Nombre, concepto.Activo, concepto.EsPagoOrdenCompra);
     }
 
     // ================= Beneficiarios =================
@@ -310,13 +329,22 @@ public partial class CajaService(
             ?? throw new InvalidOperationException("Elige la persona a la que se le entrega el dinero.");
         if (!beneficiario.Activo)
             throw new InvalidOperationException($"{beneficiario.Nombre} está inactivo: actívalo antes de girarle.");
-        var concepto = await db.ConceptosCaja.FirstOrDefaultAsync(c => c.Id == dto.ConceptoId && c.CajaId == cajaId, ct)
-            ?? throw new InvalidOperationException("Elige el concepto del giro.");
-        if (!concepto.Activo)
-            throw new InvalidOperationException($"El concepto \"{concepto.Nombre}\" está inactivo.");
-
         // OC de contado que se pagan con este giro.
         var idsOc = (dto.OrdenesCompraIds ?? []).Distinct().ToList();
+
+        // Con OC el concepto es siempre el fijo de pago de OC; sin OC lo elige quien gira (y no puede ser ese).
+        ConceptoCaja concepto;
+        if (idsOc.Count > 0)
+            concepto = await ConceptoPagoOrdenCompraAsync(cajaId, ct);
+        else
+        {
+            concepto = await db.ConceptosCaja.FirstOrDefaultAsync(c => c.Id == dto.ConceptoId && c.CajaId == cajaId, ct)
+                ?? throw new InvalidOperationException("Elige el concepto del giro.");
+            if (!concepto.Activo)
+                throw new InvalidOperationException($"El concepto \"{concepto.Nombre}\" está inactivo.");
+            if (concepto.EsPagoOrdenCompra)
+                throw new InvalidOperationException($"El concepto \"{concepto.Nombre}\" es para pagar OC: marca la OC en el giro o elige otro concepto.");
+        }
         var ordenes = idsOc.Count == 0
             ? []
             : await db.InstanciasDocumento.Include(i => i.PasoActual).Where(i => idsOc.Contains(i.Id)).ToListAsync(ct);
@@ -743,7 +771,7 @@ public partial class CajaService(
         var movimientos = await ProyectarMovimientos(db.MovimientosCaja.AsNoTracking().Where(m => m.GiroCajaId == giroId).OrderBy(m => m.Fecha).ThenBy(m => m.Id))
             .ToListAsync(ct);
         return new GiroCajaDto(g.Id, g.CajaId, g.Caja.Empresa, g.Numero, g.Estado, g.Fecha, MapearBeneficiario(g.BeneficiarioCaja),
-            new ConceptoCajaDto(g.ConceptoCaja.Id, g.ConceptoCaja.Nombre, g.ConceptoCaja.Activo),
+            new ConceptoCajaDto(g.ConceptoCaja.Id, g.ConceptoCaja.Nombre, g.ConceptoCaja.Activo, g.ConceptoCaja.EsPagoOrdenCompra),
             g.ValorEntregado, g.Nota, g.GiradoPorUsuario.Nombre, g.ValorLegalizado, g.FechaLegalizacion, g.LegalizadoPorUsuario?.Nombre,
             g.NotaLegalizacion, g.ValorVueltasRecibidas, g.VueltaPendiente, g.SoporteRutaArchivo is not null, g.SoporteNombreArchivo,
             g.FechaAnulacion, g.AnuladoPorUsuario?.Nombre, g.MotivoAnulacion,

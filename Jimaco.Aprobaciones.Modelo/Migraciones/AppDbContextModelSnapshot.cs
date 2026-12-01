@@ -495,6 +495,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<int>("CajaId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("EsPagoOrdenCompra")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Nombre")
                         .IsRequired()
                         .HasMaxLength(100)

@@ -1,4 +1,4 @@
-using Jimaco.Aprobaciones.Modelo;
+﻿using Jimaco.Aprobaciones.Modelo;
 using Jimaco.Aprobaciones.Modelo.Entidades;
 using Jimaco.Aprobaciones.Negocio.DTOs;
 using Jimaco.Aprobaciones.Negocio.Interfaces;
@@ -262,6 +262,31 @@ public class CajaServiceTests
         Assert.Empty(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
         c.Avisos.Verify(a => a.NotificarHtmlAsync(null, Admin, It.Is<string>(s => s.Contains("esperando 50.000 de vuelta")), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         c.Avisos.Verify(a => a.NotificarHtmlAsync(null, Girador, It.Is<string>(s => s.Contains("esperando 50.000 de vuelta")), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GiroConOc_QuedaConElConceptoFijoDePagoDeOc_YEseConceptoNoSeUsaSinOc()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 120_000, numero: "20201");
+
+        // Aunque llegue otro concepto, con OC queda "PAGO ORDEN DE COMPRA" (se crea solo si la caja no lo tiene).
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 120_000, null, [oc.Id]), Girador);
+        Assert.Equal(CajaService.NombreConceptoPagoOrdenCompra, giro.Concepto.Nombre);
+        Assert.True(giro.Concepto.EsPagoOrdenCompra);
+
+        // Sin OC no se puede girar con ese concepto, ni se puede desactivar.
+        var sinOc = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, giro.Concepto.Id, 50_000, null, null), Girador));
+        Assert.Contains("marca la OC", sinOc.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.ActualizarConceptoAsync(CajaJimaco, giro.Concepto.Id, new(giro.Concepto.Nombre, false), Admin));
+
+        // Un segundo giro con OC reutiliza el mismo concepto.
+        var (_, oc2) = CrearOc(c.Db, 80_000, numero: "20202");
+        var otro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, null, 80_000, null, [oc2.Id]), Girador);
+        Assert.Equal(giro.Concepto.Id, otro.Concepto.Id);
     }
 
     [Fact]

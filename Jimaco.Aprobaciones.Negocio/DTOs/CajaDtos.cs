@@ -30,7 +30,7 @@ public record CajaResumenDto(
     int OrdenesEsperandoGiro,
     decimal ValorOrdenesEsperandoGiro);
 
-public record ConceptoCajaDto(int Id, string Nombre, bool Activo);
+public record ConceptoCajaDto(int Id, string Nombre, bool Activo, bool EsPagoOrdenCompra = false);
 
 public record GuardarConceptoCajaDto(string Nombre, bool Activo = true);
 
@@ -49,7 +49,8 @@ public record ResultadoArqueoDto(decimal SaldoSistema, decimal EfectivoContado, 
 
 public record CrearGiroCajaDto(
     int BeneficiarioId,
-    int ConceptoId,
+    // Con OC se ignora: el giro queda con el concepto fijo "PAGO ORDEN DE COMPRA" de la caja.
+    int? ConceptoId,
     decimal ValorEntregado,
     string? Nota,
     // OC de contado hasta $300.000 que se pagan con este giro (pueden ser varias). Vacío = vale normal.
