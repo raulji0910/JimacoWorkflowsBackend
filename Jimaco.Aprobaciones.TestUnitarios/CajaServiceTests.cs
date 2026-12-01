@@ -358,6 +358,31 @@ public class CajaServiceTests
     }
 
     [Fact]
+    public async Task OcGrandeRedirigidaAEfectivo_ExigeGiro_PeroLaPagadaPorTransferenciaNo()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        // Flujo "mayor a $300.000" (sin tope) cuyo paso de entrega atiende quien gira la caja.
+        var (_, transferencia) = CrearOc(c.Db, 450_000, numero: "20097", valorMaximo: null);
+        var (_, redirigida) = CrearOc(c.Db, 450_000, numero: "20098", valorMaximo: null);
+        c.Db.HistorialAcciones.Add(new HistorialAccion { InstanciaDocumentoId = redirigida.Id, PasoFlujoId = redirigida.PasoActualId!.Value,
+            UsuarioId = Admin, Accion = TipoAccion.RedirigidoAContado, Comentario = "no hay plata en el banco", Fecha = new DateTime(2026, 11, 27, 14, 45, 0) });
+        c.Db.SaveChanges();
+        var instancias = new InstanciaDocumentoService(c.Db, Mock.Of<IAlmacenamientoArchivos>(), Mock.Of<INotificacionService>(), c.Reloj);
+
+        Assert.False((await instancias.ObtenerAsync(transferencia.Id)).PasoActualRequiereGiroCaja);
+        Assert.True((await instancias.ObtenerAsync(redirigida.Id)).PasoActualRequiereGiroCaja);
+        Assert.Equal([redirigida.Id], (await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador)).Select(o => o.InstanciaDocumentoId));
+
+        var sinGiro = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            instancias.EjecutarAccionAsync(redirigida.Id, Girador, new EjecutarAccionDto(TipoAccion.Aprobado, null)));
+        Assert.Contains("caja menor", sinGiro.Message);
+        await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 450_000, null, [redirigida.Id]), Girador);
+        var aprobada = await instancias.EjecutarAccionAsync(redirigida.Id, Girador, new EjecutarAccionDto(TipoAccion.Aprobado, null));
+        Assert.Equal("Recogida Transporte", aprobada.PasoActualNombre);
+    }
+
+    [Fact]
     public async Task EncenderExigirGiro_GuardaLaHoraUnaVezYElResumenCuentaLasOcEsperando()
     {
         var c = Crear();
