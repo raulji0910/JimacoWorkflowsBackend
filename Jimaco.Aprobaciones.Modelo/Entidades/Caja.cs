@@ -33,6 +33,13 @@ public class Caja
     [ConcurrencyCheck]
     public Guid Version { get; set; } = Guid.NewGuid();
 
+    /// <summary>
+    /// "Exigir giro a las OC" encendido desde esta fecha (null = apagado). Las OC de contado con tope que
+    /// lleguen DESPUÉS al paso del rol que gira la caja no se aprueban sin giro; las que ya estaban
+    /// esperando siguen como antes. Ver Negocio/Utilidades/ReglaGiroCaja (2026-12-01).
+    /// </summary>
+    public DateTime? ExigirGiroDesde { get; set; }
+
     /// <summary>Último aviso de saldo bajo: se avisa una vez cada vez que el saldo cruza el mínimo.</summary>
     public bool AvisoSaldoBajoEnviado { get; set; }
 

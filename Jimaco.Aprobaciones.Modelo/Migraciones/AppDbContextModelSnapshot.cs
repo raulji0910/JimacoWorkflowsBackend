@@ -288,6 +288,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<int>("Empresa")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("ExigirGiroDesde")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("FechaActualizacion")
                         .HasColumnType("datetime2");
 
@@ -2035,9 +2038,6 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .HasColumnType("bit");
 
                     b.Property<bool>("RequiereComprobanteEgresoAlAprobar")
-                        .HasColumnType("bit");
-
-                    b.Property<bool>("RequiereGiroCajaAlAprobar")
                         .HasColumnType("bit");
 
                     b.Property<bool>("RequiereSoportePagoAlAprobar")

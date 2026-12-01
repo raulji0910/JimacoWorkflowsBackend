@@ -45,20 +45,26 @@ public class CajaServiceTests
             new UsuarioRol { UsuarioId = Otro, RolId = 903 }, new UsuarioRol { UsuarioId = GiradorFerrealiados, RolId = 904 });
         db.ConceptosCaja.AddRange(new ConceptoCaja { Id = 1, CajaId = CajaJimaco, Nombre = "TRANSPORTE" }, new ConceptoCaja { Id = 2, CajaId = CajaFerrealiados, Nombre = "PAGO OC" });
         db.BeneficiariosCaja.Add(new BeneficiarioCaja { Id = 1, Nombre = "PEDRO LOGISTICA", Cedula = "1010", CreadoPorUsuarioId = Admin });
+        // "Exigir giro" encendido una hora antes del reloj de las pruebas en las dos cajas.
+        foreach (var caja in db.Cajas) caja.ExigirGiroDesde = new DateTime(2026, 11, 27, 14, 0, 0);
         db.SaveChanges();
         return new Contexto(db, new Reloj(), new Mock<INotificacionService>());
     }
 
-    /// <summary>Flujo "OC Contado hasta $300.000" con el paso del asistente marcado y una OC parada ahí.</summary>
-    private static (PasoFlujo PasoAsistente, InstanciaDocumento Oc) CrearOc(AppDbContext db, decimal valor, Empresa empresa = Empresa.Jimaco, string numero = "20100")
+    /// <summary>
+    /// Flujo "OC Contado hasta $300.000" cuyo paso 2 lo atiende el rol que gira la caja de la empresa, y una
+    /// OC que llegó ahí a la hora <paramref name="llegada"/> (por defecto, después de encender "Exigir giro").
+    /// </summary>
+    private static (PasoFlujo PasoAsistente, InstanciaDocumento Oc) CrearOc(AppDbContext db, decimal valor, Empresa empresa = Empresa.Jimaco,
+        string numero = "20100", DateTime? llegada = null, decimal? valorMaximo = 300_000, int? rolPaso = null)
     {
         var tipo = db.TiposDocumento.FirstOrDefault(t => t.Empresa == empresa && t.PrefijoWorldOffice == "OC")
                    ?? db.TiposDocumento.Add(new TipoDocumento { Nombre = $"Orden de Compra {empresa}", PrefijoWorldOffice = "OC", Empresa = empresa }).Entity;
-        var flujo = new DefinicionFlujo { Nombre = "OC Contado hasta $300.000", TipoDocumento = tipo, Activo = true, FormaDePagoRequerida = "Contado", ValorMaximo = 300_000 };
+        var flujo = new DefinicionFlujo { Nombre = "OC Contado hasta $300.000", TipoDocumento = tipo, Activo = true, FormaDePagoRequerida = "Contado", ValorMaximo = valorMaximo };
         var comercial = new PasoFlujo { Nombre = "Aprobacion comercial", Orden = 1, DefinicionFlujo = flujo };
-        var asistente = new PasoFlujo { Nombre = "Entrega Asistente Gerencia", Orden = 2, DefinicionFlujo = flujo, RequiereGiroCajaAlAprobar = true };
+        var asistente = new PasoFlujo { Nombre = "Entrega Asistente Gerencia", Orden = 2, DefinicionFlujo = flujo };
         var transporte = new PasoFlujo { Nombre = "Recogida Transporte", Orden = 3, DefinicionFlujo = flujo };
-        asistente.PasoFlujoRoles.Add(new PasoFlujoRol { RolId = 902 });
+        asistente.PasoFlujoRoles.Add(new PasoFlujoRol { RolId = rolPaso ?? (empresa == Empresa.Ferrealiados ? 904 : 902) });
         flujo.Pasos = [comercial, asistente, transporte];
         var oc = new InstanciaDocumento
         {
@@ -66,6 +72,9 @@ public class CajaServiceTests
             NumeroReferencia = numero, Proveedor = "FERRETERIA X", Valor = valor, CreadoPorUsuarioId = Admin
         };
         db.InstanciasDocumento.Add(oc);
+        db.SaveChanges();
+        db.HistorialAcciones.Add(new HistorialAccion { InstanciaDocumentoId = oc.Id, PasoFlujoId = comercial.Id, UsuarioId = Admin,
+            Accion = TipoAccion.Aprobado, Fecha = llegada ?? new DateTime(2026, 11, 27, 14, 30, 0) });
         db.SaveChanges();
         return (asistente, oc);
     }
@@ -313,31 +322,59 @@ public class CajaServiceTests
     }
 
     [Fact]
-    public async Task ElegirPasoDePago_UnSoloPasoPorFlujoYSoloFlujosDeContadoConTope()
+    public async Task OcQueLlegoAntesDeEncender_SeApruebaSinGiroYNoQuedaPendiente()
     {
         var c = Crear();
-        var (asistente, oc) = CrearOc(c.Db, 100_000);
-        var flujoId = oc.DefinicionFlujoId;
-        var comercial = c.Db.PasosFlujo.Single(p => p.DefinicionFlujoId == flujoId && p.Orden == 1);
-        // Un flujo de contado SIN tope (más de $300.000) no aparece.
-        c.Db.DefinicionesFlujo.Add(new DefinicionFlujo { Nombre = "OC Contado mayor a $300.000", TipoDocumentoId = oc.TipoDocumentoId, Activo = true,
-            FormaDePagoRequerida = "Contado", ValorMinimo = 300_001, Pasos = [new PasoFlujo { Nombre = "Entrega Asistente Gerencia (pago contado)", Orden = 1 }] });
-        c.Db.SaveChanges();
+        var (_, vieja) = CrearOc(c.Db, 200_000, numero: "20090", llegada: new DateTime(2026, 11, 27, 13, 0, 0));
+        var (_, nueva) = CrearOc(c.Db, 100_000, numero: "20091");
+        var instancias = new InstanciaDocumentoService(c.Db, Mock.Of<IAlmacenamientoArchivos>(), Mock.Of<INotificacionService>(), c.Reloj);
 
-        var flujo = Assert.Single(await c.Servicio.ListarFlujosPagoAsync(CajaJimaco, Admin));
-        Assert.Equal(asistente.Id, flujo.PasoPagoId);
-        Assert.Equal(3, flujo.Pasos.Count);
-        Assert.Equal(1, flujo.Pasos.Single(p => p.PasoId == asistente.Id).OrdenesEnElPaso);
+        var pendientes = await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador);
+        Assert.Equal([nueva.Id], pendientes.Select(o => o.InstanciaDocumentoId));
+        Assert.False((await instancias.ObtenerAsync(vieja.Id)).PasoActualRequiereGiroCaja);
+        Assert.True((await instancias.ObtenerAsync(nueva.Id)).PasoActualRequiereGiroCaja);
 
-        var cambiado = await c.Servicio.ElegirPasoPagoAsync(CajaJimaco, flujoId, new(comercial.Id), Admin);
-        Assert.Equal(comercial.Id, cambiado.PasoPagoId);
-        Assert.Equal(1, c.Db.PasosFlujo.AsNoTracking().Count(p => p.DefinicionFlujoId == flujoId && p.RequiereGiroCajaAlAprobar));
+        var aprobada = await instancias.EjecutarAccionAsync(vieja.Id, Girador, new EjecutarAccionDto(TipoAccion.Aprobado, null));
+        Assert.Equal("Recogida Transporte", aprobada.PasoActualNombre);
+    }
 
-        var ninguno = await c.Servicio.ElegirPasoPagoAsync(CajaJimaco, flujoId, new(null), Admin);
-        Assert.Null(ninguno.PasoPagoId);
+    [Fact]
+    public async Task SinRolQueGiraOFlujoSinTopeOApagado_NoExigeGiro()
+    {
+        var c = Crear();
+        var (_, sinGirador) = CrearOc(c.Db, 100_000, numero: "20092", rolPaso: 903);
+        var (_, sinTope) = CrearOc(c.Db, 100_000, numero: "20093", valorMaximo: null);
+        var instancias = new InstanciaDocumentoService(c.Db, Mock.Of<IAlmacenamientoArchivos>(), Mock.Of<INotificacionService>(), c.Reloj);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.ElegirPasoPagoAsync(CajaFerrealiados, flujoId, new(asistente.Id), Admin));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.ElegirPasoPagoAsync(CajaJimaco, flujoId, new(asistente.Id), Girador));
+        Assert.False((await instancias.ObtenerAsync(sinGirador.Id)).PasoActualRequiereGiroCaja);
+        Assert.False((await instancias.ObtenerAsync(sinTope.Id)).PasoActualRequiereGiroCaja);
+
+        // Apagar la caja: tampoco exige a la que sí cumple.
+        var (_, normal) = CrearOc(c.Db, 100_000, numero: "20094");
+        Assert.True((await instancias.ObtenerAsync(normal.Id)).PasoActualRequiereGiroCaja);
+        await c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_000_000, 0, ExigirGiro: false), Admin);
+        Assert.False((await instancias.ObtenerAsync(normal.Id)).PasoActualRequiereGiroCaja);
+        Assert.Empty(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
+    }
+
+    [Fact]
+    public async Task EncenderExigirGiro_GuardaLaHoraUnaVezYElResumenCuentaLasOcEsperando()
+    {
+        var c = Crear();
+        await c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_000_000, 0, ExigirGiro: false), Admin);
+        c.Reloj.Ahora = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero);
+
+        var encendida = await c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_000_000, 0, ExigirGiro: true), Admin);
+        Assert.Equal(new DateTime(2026, 11, 28, 9, 0, 0), encendida.ExigirGiroDesde);
+
+        c.Reloj.Ahora = new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.Zero);
+        CrearOc(c.Db, 120_000, numero: "20095", llegada: new DateTime(2026, 11, 28, 9, 30, 0));
+        CrearOc(c.Db, 80_000, numero: "20096", llegada: new DateTime(2026, 11, 28, 8, 0, 0)); // antes de encender: no cuenta
+        var otraVez = await c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_500_000, 0, ExigirGiro: true), Admin);
+
+        Assert.Equal(new DateTime(2026, 11, 28, 9, 0, 0), otraVez.ExigirGiroDesde); // no se corre la hora
+        Assert.Equal(1, otraVez.OrdenesEsperandoGiro);
+        Assert.Equal(120_000, otraVez.ValorOrdenesEsperandoGiro);
     }
 
     // ---------------- Personas, conceptos, recordatorios ----------------

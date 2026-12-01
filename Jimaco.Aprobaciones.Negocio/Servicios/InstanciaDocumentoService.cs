@@ -3,6 +3,7 @@ using Jimaco.Aprobaciones.Modelo;
 using Jimaco.Aprobaciones.Modelo.Entidades;
 using Jimaco.Aprobaciones.Negocio.DTOs;
 using Jimaco.Aprobaciones.Negocio.Interfaces;
+using Jimaco.Aprobaciones.Negocio.Utilidades;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jimaco.Aprobaciones.Negocio.Servicios;
@@ -277,7 +278,7 @@ public class InstanciaDocumentoService(
     {
         var instancia = await CargarConDetalle().FirstOrDefaultAsync(i => i.Id == id, ct)
             ?? throw new KeyNotFoundException("Documento no encontrado.");
-        return MapearDetalleDto(instancia);
+        return MapearDetalleDto(instancia, await ReglaGiroCaja.ExigeGiroAsync(db, instancia, instancia.PasoActualId, ct));
     }
 
     public async Task<IReadOnlyList<InstanciaDocumentoResumenDto>> ListarPendientesAsync(int usuarioId, CancellationToken ct = default)
@@ -411,9 +412,9 @@ public class InstanciaDocumentoService(
                 if (paso.RequiereComentarioAlAprobar && string.IsNullOrWhiteSpace(dto.Comentario))
                     throw new InvalidOperationException("Este paso exige un comentario para aprobar.");
 
-                // Cajas menores (2026-11-27): la OC de contado se paga con un giro de la caja menor de
-                // su empresa — sin giro vigente no se aprueba (ninguna OC en efectivo por fuera de la caja).
-                if (paso.RequiereGiroCajaAlAprobar && !await db.GirosCajaOrdenesCompra.AnyAsync(
+                // Cajas menores (2026-11-27 / 2026-12-01): la OC de contado se paga con un giro de la caja
+                // menor de su empresa — sin giro vigente no se aprueba. Qué paso y desde cuándo: ReglaGiroCaja.
+                if (await ReglaGiroCaja.ExigeGiroAsync(db, instancia, paso.Id, ct) && !await db.GirosCajaOrdenesCompra.AnyAsync(
                         o => o.InstanciaDocumentoId == instancia.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado, ct))
                     throw new InvalidOperationException(
                         "Esta OC se paga con la caja menor: antes de aprobar, registrá el giro en Cajas (Nuevo giro → elegí esta OC).");
@@ -1431,7 +1432,7 @@ public class InstanciaDocumentoService(
         return opciones;
     }
 
-    private static InstanciaDocumentoDetalleDto MapearDetalleDto(InstanciaDocumento i) => new(
+    private static InstanciaDocumentoDetalleDto MapearDetalleDto(InstanciaDocumento i, bool pasoActualRequiereGiroCaja) => new(
         i.Id, i.TipoDocumento.Nombre, i.NumeroReferencia, i.Proveedor, i.Valor, i.FechaDocumento,
         i.DatosJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(i.DatosJson),
         i.Estado, i.PasoActualId, i.PasoActual?.Nombre,
@@ -1469,5 +1470,5 @@ public class InstanciaDocumentoService(
         MapearPagoProveedor(i),
         EsConfirmacionPagoProveedor(i, i.PasoActual),
         i.Empresa.Nombre(),
-        i.PasoActual?.RequiereGiroCajaAlAprobar ?? false);
+        pasoActualRequiereGiroCaja);
 }

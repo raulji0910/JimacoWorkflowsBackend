@@ -192,7 +192,7 @@ public record InstanciaDocumentoDetalleDto(
     bool PasoActualConfirmaPagoProveedor = false,
     /// <summary>"Jimaco" o "Ferrealiados" (2026-11-13) — etiqueta en pantalla y marca del PDF.</summary>
     string Empresa = "Jimaco",
-    // Cajas menores (2026-11-27): aprobar el paso actual exige que la OC tenga giro de caja (ver PasoFlujo.RequiereGiroCajaAlAprobar).
+    // Cajas menores (2026-11-27): aprobar el paso actual exige que la OC tenga giro de caja (ver Utilidades/ReglaGiroCaja: paso del rol que gira la caja, con "Exigir giro" encendido).
     bool PasoActualRequiereGiroCaja = false);
 
 public record EjecutarAccionDto(

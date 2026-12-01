@@ -24,13 +24,17 @@ public record CajaResumenDto(
     bool EsAdministrador,
     bool EsGirador,
     DateTime? FechaActualizacion,
-    string? ActualizadoPor);
+    string? ActualizadoPor,
+    // "Exigir giro a las OC" (null = apagado) y las OC que hoy lo están esperando (llegaron después).
+    DateTime? ExigirGiroDesde,
+    int OrdenesEsperandoGiro,
+    decimal ValorOrdenesEsperandoGiro);
 
 public record ConceptoCajaDto(int Id, string Nombre, bool Activo);
 
 public record GuardarConceptoCajaDto(string Nombre, bool Activo = true);
 
-public record ActualizarCajaDto(decimal Tope, decimal SaldoMinimoAlerta);
+public record ActualizarCajaDto(decimal Tope, decimal SaldoMinimoAlerta, bool ExigirGiro = false);
 
 public record BeneficiarioCajaDto(int Id, string Nombre, string Cedula, string? Telefono, string? Correo, bool? EsInterno, bool Activo);
 
@@ -137,11 +141,5 @@ public record FiltroHistorialCajaDto(
 /// Flujo de OC de contado con tope de valor (ej. "OC Contado hasta $300.000"): el administrador elige
 /// en qué paso se entrega el efectivo de la caja (ahí se exige el giro para aprobar), o ninguno.
 /// </summary>
-public record FlujoPagoCajaDto(int FlujoId, string Flujo, decimal? ValorMaximo, int? PasoPagoId, IReadOnlyList<PasoFlujoCajaDto> Pasos);
-
-public record PasoFlujoCajaDto(int PasoId, int Orden, string Nombre, int OrdenesEnElPaso);
-
-/// <summary>Null = las OC de este flujo no se pagan con la caja.</summary>
-public record ElegirPasoPagoCajaDto(int? PasoId);
 
 public record HistorialCajaDto(IReadOnlyList<MovimientoCajaDto> Movimientos, int Total, decimal TotalEntradas, decimal TotalSalidas);

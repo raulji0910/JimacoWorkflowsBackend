@@ -29,16 +29,6 @@ public class CajasController(ICajaService cajaService) : ControllerBase
     public async Task<ActionResult<CajaResumenDto>> Actualizar(int cajaId, ActualizarCajaDto dto, CancellationToken ct) =>
         Ok(await cajaService.ActualizarAsync(cajaId, dto, UsuarioActualId, ct));
 
-    // ---- Pasos de OC que se pagan con la caja ----
-
-    [HttpGet("{cajaId:int}/flujos-pago")]
-    public async Task<ActionResult<IReadOnlyList<FlujoPagoCajaDto>>> FlujosPago(int cajaId, CancellationToken ct) =>
-        Ok(await cajaService.ListarFlujosPagoAsync(cajaId, UsuarioActualId, ct));
-
-    [HttpPut("{cajaId:int}/flujos-pago/{flujoId:int}")]
-    public async Task<ActionResult<FlujoPagoCajaDto>> ElegirPasoPago(int cajaId, int flujoId, ElegirPasoPagoCajaDto dto, CancellationToken ct) =>
-        Ok(await cajaService.ElegirPasoPagoAsync(cajaId, flujoId, dto, UsuarioActualId, ct));
-
     // ---- Conceptos ----
 
     [HttpGet("{cajaId:int}/conceptos")]

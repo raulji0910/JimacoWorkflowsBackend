@@ -5,6 +5,7 @@ using Jimaco.Aprobaciones.Modelo;
 using Jimaco.Aprobaciones.Modelo.Entidades;
 using Jimaco.Aprobaciones.Negocio.DTOs;
 using Jimaco.Aprobaciones.Negocio.Interfaces;
+using Jimaco.Aprobaciones.Negocio.Utilidades;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,7 +22,7 @@ namespace Jimaco.Aprobaciones.Negocio.Servicios;
 /// <item>Nunca se gira ni se reintegra más del efectivo que hay en la caja en ese momento.</item>
 /// <item>Toda plata que sale se legaliza: cuánto se gastó, por qué concepto y a quién. Si sobró, queda
 /// vuelta pendiente; si gastó de más, el reintegro se paga al legalizar.</item>
-/// <item>Un giro puede pagar OC de contado hasta $300.000 (paso con <see cref="PasoFlujo.RequiereGiroCajaAlAprobar"/>):
+/// <item>Un giro puede pagar OC de contado hasta $300.000 (ver <see cref="ReglaGiroCaja"/>: paso del rol que gira la caja):
 /// se legaliza solo por la suma de las OC y la diferencia queda como vuelta pendiente (ej. 500.000
 /// para OC de 450.000 → 50.000), con aviso al girador y al administrador.</item>
 /// <item>Nada se borra: los errores se anulan con motivo. Solo control en el portal, nada en WO.</item>
@@ -71,6 +72,11 @@ public partial class CajaService(
 
         caja.Tope = Math.Round(dto.Tope, 0);
         caja.SaldoMinimoAlerta = Math.Round(dto.SaldoMinimoAlerta, 0);
+        // Encender guarda la hora: solo las OC que lleguen al paso de entrega desde ahora exigen giro.
+        if (dto.ExigirGiro && caja.ExigirGiroDesde is null)
+            caja.ExigirGiroDesde = Ahora;
+        else if (!dto.ExigirGiro)
+            caja.ExigirGiroDesde = null;
         caja.FechaActualizacion = Ahora;
         caja.ActualizadoPorUsuarioId = usuarioId;
         caja.Version = Guid.NewGuid();
@@ -78,63 +84,6 @@ public partial class CajaService(
         await RevisarSaldoBajoAsync(caja, ct);
         return await ObtenerAsync(cajaId, usuarioId, ct);
     }
-
-    // ================= Pasos de OC que se pagan con la caja =================
-
-    public async Task<IReadOnlyList<FlujoPagoCajaDto>> ListarFlujosPagoAsync(int cajaId, int usuarioId, CancellationToken ct = default)
-    {
-        var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
-        var flujos = await FlujosDeLaCaja(caja.Empresa)
-            .Include(f => f.Pasos)
-            .OrderBy(f => f.Nombre)
-            .ToListAsync(ct);
-        var pasoIds = flujos.SelectMany(f => f.Pasos).Select(p => p.Id).ToList();
-        var ordenesPorPaso = await db.InstanciasDocumento.AsNoTracking()
-            .Where(i => i.Estado == EstadoInstanciaDocumento.EnProceso && i.PasoActualId != null && pasoIds.Contains(i.PasoActualId.Value))
-            .GroupBy(i => i.PasoActualId!.Value)
-            .Select(g => new { PasoId = g.Key, N = g.Count() })
-            .ToDictionaryAsync(x => x.PasoId, x => x.N, ct);
-        return flujos.Select(f => new FlujoPagoCajaDto(f.Id, f.Nombre, f.ValorMaximo,
-            f.Pasos.Where(p => p.RequiereGiroCajaAlAprobar).OrderBy(p => p.Orden).Select(p => (int?)p.Id).FirstOrDefault(),
-            f.Pasos.OrderBy(p => p.Orden).Select(p => new PasoFlujoCajaDto(p.Id, p.Orden, p.Nombre, ordenesPorPaso.GetValueOrDefault(p.Id))).ToList()))
-            .ToList();
-    }
-
-    /// <summary>
-    /// Elige en qué paso del flujo se entrega el efectivo de la caja (uno solo, o ninguno). Los flujos no
-    /// se editan, se versionan — por eso esto va aparte. Las OC que YA están en ese paso también van a
-    /// exigir giro.
-    /// </summary>
-    public async Task<FlujoPagoCajaDto> ElegirPasoPagoAsync(int cajaId, int flujoId, ElegirPasoPagoCajaDto dto, int usuarioId, CancellationToken ct = default)
-    {
-        var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
-        var flujo = await db.DefinicionesFlujo.Include(f => f.Pasos).Include(f => f.TipoDocumento)
-            .FirstOrDefaultAsync(f => f.Id == flujoId, ct)
-            ?? throw new KeyNotFoundException("No se encontró el flujo.");
-        if (flujo.TipoDocumento.Empresa != caja.Empresa)
-            throw new InvalidOperationException($"Ese flujo es de {flujo.TipoDocumento.Empresa.Nombre()}.");
-        if (!flujo.Activo || flujo.FormaDePagoRequerida != FormaPagoContado || flujo.ValorMaximo is null)
-            throw new InvalidOperationException("Solo se paga con la caja en flujos activos de contado con valor máximo (ej. hasta $300.000).");
-        if (dto.PasoId is { } pasoId && flujo.Pasos.All(p => p.Id != pasoId))
-            throw new InvalidOperationException("Ese paso no es de este flujo.");
-
-        foreach (var paso in flujo.Pasos)
-            paso.RequiereGiroCajaAlAprobar = paso.Id == dto.PasoId;
-        await GuardarAsync(ct);
-        return (await ListarFlujosPagoAsync(cajaId, usuarioId, ct)).First(f => f.FlujoId == flujoId);
-    }
-
-    /// <summary>
-    /// Flujos activos de CONTADO con valor máximo de la empresa (ej. "OC Contado hasta $300.000"): la caja
-    /// menor solo paga esas OC; las de más de $300.000 van por giro bancario aunque se redirijan a contado.
-    /// (No se filtra por el prefijo "OC": en QA la Orden de Compra usa un prefijo de prueba.)
-    /// </summary>
-    private IQueryable<DefinicionFlujo> FlujosDeLaCaja(Empresa empresa) =>
-        db.DefinicionesFlujo.AsNoTracking()
-            .Where(f => f.Activo && f.TipoDocumento.Empresa == empresa
-                        && f.FormaDePagoRequerida == FormaPagoContado && f.ValorMaximo != null);
-
-    private const string FormaPagoContado = "Contado";
 
     // ================= Conceptos =================
 
@@ -324,7 +273,7 @@ public partial class CajaService(
     public async Task<IReadOnlyList<OrdenCompraPendientePagoDto>> OrdenesCompraPendientesAsync(int cajaId, int usuarioId, CancellationToken ct = default)
     {
         var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
-        return await OrdenesEsperandoGiro(caja.Empresa)
+        return await OrdenesEsperandoGiro(caja)
             .OrderBy(i => i.FechaCreacion)
             .Select(i => new OrdenCompraPendientePagoDto(i.Id, i.NumeroReferencia, i.Proveedor, i.Valor ?? 0, i.FechaCreacion, i.PasoActual!.Nombre))
             .ToListAsync(ct);
@@ -375,7 +324,7 @@ public partial class CajaService(
             : await db.InstanciasDocumento.Include(i => i.PasoActual).Where(i => idsOc.Contains(i.Id)).ToListAsync(ct);
         if (ordenes.Count != idsOc.Count)
             throw new InvalidOperationException("Alguna de las OC elegidas ya no existe.");
-        var esperando = idsOc.Count == 0 ? [] : await OrdenesEsperandoGiro(caja.Empresa).Where(i => idsOc.Contains(i.Id)).Select(i => i.Id).ToListAsync(ct);
+        var esperando = idsOc.Count == 0 ? [] : await OrdenesEsperandoGiro(caja).Where(i => idsOc.Contains(i.Id)).Select(i => i.Id).ToListAsync(ct);
         foreach (var oc in ordenes)
         {
             if (oc.Empresa != caja.Empresa)
@@ -530,8 +479,10 @@ public partial class CajaService(
             throw new InvalidOperationException("El giro ya tiene vueltas o reintegros registrados: no se puede anular.");
         if (giro.Estado == EstadoGiroCaja.Cerrado && giro.OrdenesCompra.Count == 0)
             throw new InvalidOperationException("El giro ya está cerrado: no se puede anular.");
+        // Ya se aprobó si salió del paso del rol que gira la caja (o terminó el flujo).
+        var pasosDeGiro = await db.PasosFlujo.AsNoTracking().Where(ReglaGiroCaja.PasoDeGiro(caja.Empresa)).Select(p => p.Id).ToListAsync(ct);
         var ocAvanzada = giro.OrdenesCompra.FirstOrDefault(o =>
-            o.InstanciaDocumento.Estado != EstadoInstanciaDocumento.EnProceso || o.InstanciaDocumento.PasoActual is not { RequiereGiroCajaAlAprobar: true });
+            o.InstanciaDocumento.Estado != EstadoInstanciaDocumento.EnProceso || o.InstanciaDocumento.PasoActualId is not int pasoOc || !pasosDeGiro.Contains(pasoOc));
         if (ocAvanzada is not null)
             throw new InvalidOperationException($"La OC {ocAvanzada.InstanciaDocumento.NumeroReferencia} ya se aprobó con este giro: no se puede anular.");
 
@@ -704,12 +655,15 @@ public partial class CajaService(
         await db.GirosCaja.FirstOrDefaultAsync(g => g.Id == giroId && g.CajaId == cajaId, ct)
         ?? throw new KeyNotFoundException("No se encontró el giro.");
 
-    /// <summary>OC de la empresa paradas en un paso que exige giro de caja y que todavía no tienen uno vigente.</summary>
-    private IQueryable<InstanciaDocumento> OrdenesEsperandoGiro(Empresa empresa) =>
-        db.InstanciasDocumento.AsNoTracking()
-            .Where(i => i.Empresa == empresa && i.Estado == EstadoInstanciaDocumento.EnProceso
-                        && i.PasoActual != null && i.PasoActual.RequiereGiroCajaAlAprobar)
-            .Where(i => !db.GirosCajaOrdenesCompra.Any(o => o.InstanciaDocumentoId == i.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado));
+    /// <summary>
+    /// OC de la caja que están esperando giro (paso del rol que gira, llegaron con "Exigir giro" encendido)
+    /// y todavía no tienen uno vigente. Apagado = ninguna.
+    /// </summary>
+    private IQueryable<InstanciaDocumento> OrdenesEsperandoGiro(Caja caja) =>
+        caja.ExigirGiroDesde is not DateTime desde
+            ? db.InstanciasDocumento.AsNoTracking().Where(_ => false)
+            : ReglaGiroCaja.OrdenesEnPasoDeGiro(db, caja.Empresa, desde)
+                .Where(i => !db.GirosCajaOrdenesCompra.Any(o => o.InstanciaDocumentoId == i.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado));
 
     /// <summary>Aplica un movimiento con signo a la caja. Nunca deja la caja en negativo.</summary>
     private MovimientoCaja Mover(Caja caja, TipoMovimientoCaja tipo, decimal valorConSigno, int usuarioId, string? nota, GiroCaja? giro)
@@ -760,12 +714,14 @@ public partial class CajaService(
             .GroupBy(_ => 1).Select(x => new { N = x.Count(), V = x.Sum(g => g.ValorEntregado) }).FirstOrDefaultAsync(ct);
         var conVuelta = await db.GirosCaja.AsNoTracking().Where(g => g.CajaId == caja.Id && g.Estado == EstadoGiroCaja.VueltaPendiente)
             .Select(g => new { g.ValorEntregado, g.ValorLegalizado, g.ValorVueltasRecibidas }).ToListAsync(ct);
+        var esperando = await OrdenesEsperandoGiro(caja).Select(i => i.Valor ?? 0).ToListAsync(ct);
         return new CajaResumenDto(caja.Id, caja.Empresa, caja.Nombre, caja.Tope, caja.SaldoMinimoAlerta, caja.SaldoActual,
             abiertos?.N ?? 0, abiertos?.V ?? 0,
             conVuelta.Count, conVuelta.Sum(g => Math.Max(0, g.ValorEntregado - (g.ValorLegalizado ?? 0) - g.ValorVueltasRecibidas)),
             Math.Max(0, caja.Tope - caja.SaldoActual),
             caja.SaldoMinimoAlerta > 0 && caja.SaldoActual < caja.SaldoMinimoAlerta,
-            admin, girador, caja.FechaActualizacion, caja.ActualizadoPorUsuario?.Nombre);
+            admin, girador, caja.FechaActualizacion, caja.ActualizadoPorUsuario?.Nombre,
+            caja.ExigirGiroDesde, esperando.Count, esperando.Sum());
     }
 
     private IQueryable<MovimientoCajaDto> ProyectarMovimientos(IQueryable<MovimientoCaja> consulta) =>
