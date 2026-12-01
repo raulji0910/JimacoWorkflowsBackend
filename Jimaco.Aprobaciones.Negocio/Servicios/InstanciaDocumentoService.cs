@@ -278,7 +278,9 @@ public class InstanciaDocumentoService(
     {
         var instancia = await CargarConDetalle().FirstOrDefaultAsync(i => i.Id == id, ct)
             ?? throw new KeyNotFoundException("Documento no encontrado.");
-        return MapearDetalleDto(instancia, await ReglaGiroCaja.ExigeGiroAsync(db, instancia, instancia.PasoActualId, ct));
+        var tieneGiro = await db.GirosCajaOrdenesCompra.AnyAsync(
+            o => o.InstanciaDocumentoId == instancia.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado, ct);
+        return MapearDetalleDto(instancia, await ReglaGiroCaja.ExigeGiroAsync(db, instancia, instancia.PasoActualId, ct), tieneGiro);
     }
 
     public async Task<IReadOnlyList<InstanciaDocumentoResumenDto>> ListarPendientesAsync(int usuarioId, CancellationToken ct = default)
@@ -1440,7 +1442,7 @@ public class InstanciaDocumentoService(
         return opciones;
     }
 
-    private static InstanciaDocumentoDetalleDto MapearDetalleDto(InstanciaDocumento i, bool pasoActualRequiereGiroCaja) => new(
+    private static InstanciaDocumentoDetalleDto MapearDetalleDto(InstanciaDocumento i, bool pasoActualRequiereGiroCaja, bool tieneGiroCaja) => new(
         i.Id, i.TipoDocumento.Nombre, i.NumeroReferencia, i.Proveedor, i.Valor, i.FechaDocumento,
         i.DatosJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(i.DatosJson),
         i.Estado, i.PasoActualId, i.PasoActual?.Nombre,
@@ -1478,5 +1480,6 @@ public class InstanciaDocumentoService(
         MapearPagoProveedor(i),
         EsConfirmacionPagoProveedor(i, i.PasoActual),
         i.Empresa.Nombre(),
-        pasoActualRequiereGiroCaja);
+        pasoActualRequiereGiroCaja,
+        tieneGiroCaja);
 }

@@ -193,7 +193,9 @@ public record InstanciaDocumentoDetalleDto(
     /// <summary>"Jimaco" o "Ferrealiados" (2026-11-13) — etiqueta en pantalla y marca del PDF.</summary>
     string Empresa = "Jimaco",
     // Cajas menores (2026-11-27): aprobar el paso actual exige que la OC tenga giro de caja (ver Utilidades/ReglaGiroCaja: paso del rol que gira la caja, con "Exigir giro" encendido).
-    bool PasoActualRequiereGiroCaja = false);
+    bool PasoActualRequiereGiroCaja = false,
+    // Ya tiene un giro de caja vigente (si falta y se exige, la pantalla no deja ni intentar aprobar).
+    bool TieneGiroCaja = false);
 
 public record EjecutarAccionDto(
     TipoAccion Accion,
