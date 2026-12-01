@@ -379,12 +379,41 @@ public class CajaServiceTests
 
     // ---------------- Personas, conceptos, recordatorios ----------------
 
+    [Theory]
+    [InlineData("3229444753", "+57 3229444753")]
+    [InlineData("+57 322 944 4753", "+57 3229444753")]
+    [InlineData("573229444753", "+57 3229444753")]
+    [InlineData("+1 3055551234", "+1 3055551234")]
+    [InlineData("  ", null)]
+    public void Telefono_QuedaConIndicativoYSoloNumeros(string entrada, string? esperado) =>
+        Assert.Equal(esperado, CajaService.NormalizarTelefono(entrada));
+
+    [Theory]
+    [InlineData("322-ABC-4753")]
+    [InlineData("+57")]
+    [InlineData("+5777 3229444753")]
+    [InlineData("12345")]
+    public void Telefono_Invalido_EsError(string entrada) =>
+        Assert.Throws<InvalidOperationException>(() => CajaService.NormalizarTelefono(entrada));
+
+    [Fact]
+    public async Task Beneficiario_CorreoMalEscrito_EsError()
+    {
+        var c = Crear();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.CrearBeneficiarioAsync(new("Raul Prueba", "80220672", "3229444753", "raul@correo", true), Admin));
+        Assert.Contains("correo", ex.Message);
+        var ok = await c.Servicio.CrearBeneficiarioAsync(new("Raul Prueba", "80220672", "3229444753", "Raul@Correo.com", true), Admin);
+        Assert.Equal("+57 3229444753", ok.Telefono);
+        Assert.Equal("raul@correo.com", ok.Correo);
+    }
+
     [Fact]
     public async Task Beneficiario_CedulaUnicaYBusquedaPorNombreOCedula()
     {
         var c = Crear();
 
-        var creado = await c.Servicio.CrearBeneficiarioAsync(new GuardarBeneficiarioCajaDto(" juan  pérez ", "1.020.304", "300 123", "Juan@X.com", true), Girador);
+        var creado = await c.Servicio.CrearBeneficiarioAsync(new GuardarBeneficiarioCajaDto(" juan  pérez ", "1.020.304", "300 123 4567", "Juan@X.com", true), Girador);
         Assert.Equal("JUAN PÉREZ", creado.Nombre);
         Assert.Equal("1020304", creado.Cedula);
         Assert.Equal("juan@x.com", creado.Correo);

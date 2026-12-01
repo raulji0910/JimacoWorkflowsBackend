@@ -175,9 +175,7 @@ public partial class CajaService(
         var correo = string.IsNullOrWhiteSpace(dto.Correo) ? null : dto.Correo.Trim().ToLowerInvariant();
         if (correo is not null && (correo.Length > 150 || !CorreoValido().IsMatch(correo)))
             throw new InvalidOperationException("El correo no es válido.");
-        var telefono = string.IsNullOrWhiteSpace(dto.Telefono) ? null : dto.Telefono.Trim();
-        if (telefono is { Length: > 30 })
-            throw new InvalidOperationException("El teléfono es demasiado largo.");
+        var telefono = NormalizarTelefono(dto.Telefono);
 
         b.Nombre = nombre;
         b.Cedula = cedula;
@@ -789,6 +787,38 @@ public partial class CajaService(
 
     private static string H(string? texto) => WebUtility.HtmlEncode(texto ?? "");
 
+    /// <summary>
+    /// Teléfono como "+57 3229444753" (2026-12-01): indicativo del país + número, solo dígitos. Sin "+" se
+    /// asume Colombia (+57); "57..." con 12 dígitos también se entiende como +57.
+    /// </summary>
+    public static string? NormalizarTelefono(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return null;
+        var limpio = texto.Trim();
+        string indicativo, numero;
+        if (limpio.StartsWith('+'))
+        {
+            var partes = limpio[1..].Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (partes.Length < 2)
+                throw new InvalidOperationException("Escribe el teléfono con su indicativo, ej. +57 3001234567.");
+            indicativo = partes[0];
+            numero = new string(partes[1].Where(c => c != ' ' && c != '-').ToArray());
+        }
+        else
+        {
+            var digitos = new string(limpio.Where(c => c != ' ' && c != '-').ToArray());
+            (indicativo, numero) = digitos.Length == 12 && digitos.StartsWith("57") ? ("57", digitos[2..]) : ("57", digitos);
+        }
+        if (!SoloDigitos().IsMatch(indicativo) || indicativo.Length > 3)
+            throw new InvalidOperationException("El indicativo del país tiene que ser de 1 a 3 números (Colombia = +57).");
+        if (!SoloDigitos().IsMatch(numero) || numero.Length is < 7 or > 12)
+            throw new InvalidOperationException("El teléfono tiene que tener solo números (entre 7 y 12 dígitos), sin letras ni signos.");
+        return $"+{indicativo} {numero}";
+    }
+
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
     private static partial Regex CorreoValido();
+
+    [GeneratedRegex(@"^\d+$")]
+    private static partial Regex SoloDigitos();
 }
