@@ -451,8 +451,16 @@ public class InstanciaDocumentoService(
                 if (confirmaPagoProveedor)
                     await ConfirmarPagoProveedorAsync(instancia, dto, pagoSinSalidaDePlata, ct);
 
+                // El paso al que se llega SOLO por "Redirigir a pago de contado" (ej. "Entrega Asistente
+                // Gerencia (pago contado)") se salta al aprobar normal (2026-12-01): si Gerencia aprobó, pagó
+                // por transferencia y la OC no tiene nada que hacer en la bandeja de efectivo de la asistente
+                // (antes caían ahí todas — ~155 OC en prod — y con la caja menor encendida exigirían giro).
+                var soloPorRedireccion = instancia.DefinicionFlujo.Pasos
+                    .Where(p => p.PasoRedirigirAPagoContadoId != null)
+                    .Select(p => p.PasoRedirigirAPagoContadoId!.Value)
+                    .ToHashSet();
                 var siguiente = instancia.DefinicionFlujo.Pasos
-                    .Where(p => p.Orden > paso.Orden)
+                    .Where(p => p.Orden > paso.Orden && !soloPorRedireccion.Contains(p.Id))
                     .OrderBy(p => p.Orden)
                     .FirstOrDefault();
                 if (siguiente is null)

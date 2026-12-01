@@ -654,13 +654,13 @@ public partial class CajaService(
         ?? throw new KeyNotFoundException("No se encontró el giro.");
 
     /// <summary>
-    /// OC de la caja que están esperando giro (paso del rol que gira, llegaron con "Exigir giro" encendido)
-    /// y todavía no tienen uno vigente. Apagado = ninguna.
+    /// OC de la caja que están esperando giro (en el paso del rol que gira, con "Exigir giro" encendido) y
+    /// todavía no tienen uno vigente. Apagado = ninguna.
     /// </summary>
     private IQueryable<InstanciaDocumento> OrdenesEsperandoGiro(Caja caja) =>
-        caja.ExigirGiroDesde is not DateTime desde
+        caja.ExigirGiroDesde is null
             ? db.InstanciasDocumento.AsNoTracking().Where(_ => false)
-            : ReglaGiroCaja.OrdenesEnPasoDeGiro(db, caja.Empresa, desde)
+            : ReglaGiroCaja.OrdenesEnPasoDeGiro(db, caja.Empresa)
                 .Where(i => !db.GirosCajaOrdenesCompra.Any(o => o.InstanciaDocumentoId == i.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado));
 
     /// <summary>Aplica un movimiento con signo a la caja. Nunca deja la caja en negativo.</summary>
