@@ -117,6 +117,14 @@ public class InstanciaDocumento
     public string? NumeroComprobanteEgresoSolicitado { get; set; }
 
     /// <summary>
+    /// Cuándo se pidió buscar el comprobante (2026-11-30). Si el Sincronizador no lo encuentra, se
+    /// sigue buscando en cada corrida: los primeros minutos en silencio (Contabilidad a veces aprueba
+    /// en el portal antes de terminar de grabar el CE en WO — caso OC Ferrealiados 1568 / CE 567) y
+    /// después con el aviso rojo, hasta unos días. Ver InstanciaDocumentoService.ReportarConflictoComprobanteEgresoAsync.
+    /// </summary>
+    public DateTime? FechaSolicitudComprobanteEgreso { get; set; }
+
+    /// <summary>
     /// true mientras el Sincronizador todavía no confirmó haber encontrado el comprobante en WO —
     /// el paso YA avanzó (no se traba a Contabilidad), pero la notificación al paso siguiente se
     /// pospone hasta que esto pase a false (ver InstanciaDocumentoService.NotificarSegunAccionAsync).

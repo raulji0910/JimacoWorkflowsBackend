@@ -2,7 +2,13 @@ namespace Jimaco.Aprobaciones.Negocio.DTOs;
 
 public record UsuarioDto(int Id, string Nombre, string Email, string? Telefono, string? UsuarioWO, bool Activo, IReadOnlyList<RolDto> Roles, string? NombresCompletosWO, string? UsuarioWOFerrealiados = null,
     // Tercero "elaborado por" de WO para los documentos que crea desde el portal (2026-11-25).
-    int? IdTerceroWO = null);
+    int? IdTerceroWO = null,
+    // Nombre y cédula de la persona (tercero) de WO, para mostrarlo en el modal (2026-11-30).
+    string? TerceroWONombre = null,
+    string? TerceroWOIdentificacion = null);
+
+/// <summary>Persona (tercero) de World Office para "Elaborado por" — buscador del modal de usuario.</summary>
+public record TerceroUsuarioDto(int IdTerceroWO, string Identificacion, string Nombre);
 
 public record CrearUsuarioDto(string Nombre, string Email, string Password, string? Telefono, string? UsuarioWO, IReadOnlyList<int> RolesIds, string? NombresCompletosWO = null, string? UsuarioWOFerrealiados = null, int? IdTerceroWO = null);
 

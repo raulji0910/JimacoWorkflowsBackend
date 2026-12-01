@@ -408,6 +408,7 @@ public class CuentasPorPagarService(AppDbContext db, IInstanciaDocumentoService 
         // completado" (ver InstanciaDocumentoService.AdjuntarComprobanteEgresoAsync). El prefijo va
         // en el texto porque en pruebas es CEJ-2, no el CEJ de siempre.
         instancia.NumeroComprobanteEgresoSolicitado = $"{dto.Prefijo} {dto.Numero:0}";
+        instancia.FechaSolicitudComprobanteEgreso = timeProvider.GetUtcNow().UtcDateTime;
         instancia.PendienteBusquedaComprobanteEgresoWO = true;
         instancia.ConflictoComprobanteEgresoWO = null;
 

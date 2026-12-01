@@ -30,7 +30,8 @@ public record CreacionCotizacionResultado(ResultadoCreacionCotizacion Resultado,
 /// <list type="bullet">
 /// <item>1 encabezado en <c>[CuentasContables - Asientos]</c> (IdCuentaContableDocumento 'COT', 27 columnas con valor);</item>
 /// <item>1 fila por producto en <c>CCA_M_Inventarios</c> (de a una: los triggers de WO leen una sola fila de INSERTED);</item>
-/// <item>1 fila en <c>TotalesDocumentos</c> con el total del documento.</item>
+/// <item>1 fila en <c>TotalesDocumentos</c> con el total del documento;</item>
+/// <item>1 fila por renglón en <c>[Documentos Cruces]</c> (renglón disponible para remisionar).</item>
 /// </list>
 /// Una cotización NO contabiliza ni mueve inventario. El número es el mayor del prefijo + 1, tomado
 /// con bloqueo dentro de la transacción; si alguien graba el mismo número en el mismo instante,
@@ -212,7 +213,7 @@ public class CotizacionWriter(string connectionString, ConfiguracionCotizacion c
         var vencimiento = fecha.AddDays(cot.VigenciaDias);
         foreach (var r in cot.Renglones)
         {
-            await conexion.ExecuteAsync(new CommandDefinition("""
+            var renglon = await conexion.ExecuteScalarAsync<int>(new CommandDefinition("""
                 INSERT INTO CCA_M_Inventarios
                     (IdAsientoContable, IdInventario, IdBodegaInventario, Cantidad, Cantidad_Conversion,
                      CostoPromedio, CostoPromedio_Conversion, Dcto, FactorConversiónMovimientoABodega, FactorConversiónMovimientoAInventario,
@@ -225,12 +226,22 @@ public class CotizacionWriter(string connectionString, ConfiguracionCotizacion c
                      GETDATE(), @IdClasificacion, 0, 0, @Iva, @Valor, 0, 0, @Nota,
                      0, 0, 0, 0, -1, 0, 0,
                      @Unidad, @Valor, @Vencimiento, 0);
+                SELECT CAST(SCOPE_IDENTITY() AS int);
                 """, new
             {
                 IdAsiento = idAsiento, r.IdInventario, IdBodega = r.IdBodega, r.Cantidad, IdClasificacion = r.IdClasificacion ?? 2,
                 r.Iva, Valor = r.ValorUnitario, Nota = string.IsNullOrWhiteSpace(r.Nota) ? null : Recortar(r.Nota.Trim(), largoNotaRenglon),
                 Unidad = r.UnidadMedida, Vencimiento = vencimiento
             }, tx, cancellationToken: ct));
+
+            // "Disponible para cruzar" (2026-11-30, caso COT 17015 de Yazmín): WO, al grabar una
+            // cotización, deja por cada renglón una fila en [Documentos Cruces] que apunta a sí mismo
+            // (TipoRelacion 0, Efecto 1). Sin ella la cotización NO aparece en "Cruce de Documentos"
+            // de la remisión. Al remisionar, WO la pasa a TipoRelacion 3 y agrega la del renglón de la
+            // REM (Efecto -1). La tabla no tiene triggers: la fila la pone el programa de WO, no la BD.
+            await conexion.ExecuteAsync(new CommandDefinition(
+                "INSERT INTO [Documentos Cruces] (Renglon, DocOrigen, TipoRelacion, Efecto) VALUES (@Renglon, @Renglon, 0, 1);",
+                new { Renglon = renglon }, tx, cancellationToken: ct));
         }
 
         // 7. Total del documento (WO lo guarda aparte; lo usan búsquedas e informes).
@@ -253,6 +264,13 @@ public class CotizacionWriter(string connectionString, ConfiguracionCotizacion c
             new { Id = idAsiento }, tx, cancellationToken: ct));
         if (grabado.Renglones != cot.Renglones.Count || grabado.Cantidades != cot.Renglones.Sum(r => r.Cantidad))
             return await Abortar(tx, $"Los renglones grabados no cuadran ({grabado.Renglones} de {cot.Renglones.Count}). No se grabó nada.", ct);
+
+        var disponibles = await conexion.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM [Documentos Cruces] dc JOIN CCA_M_Inventarios m ON m.Renglón = dc.Renglon
+            WHERE m.IdAsientoContable = @Id AND dc.DocOrigen = dc.Renglon AND dc.TipoRelacion = 0 AND dc.Efecto = 1;
+            """, new { Id = idAsiento }, tx, cancellationToken: ct));
+        if (disponibles != cot.Renglones.Count)
+            return await Abortar(tx, $"No quedaron todos los renglones disponibles para remisionar ({disponibles} de {cot.Renglones.Count}). No se grabó nada.", ct);
 
         await tx.CommitAsync(ct);
         return new CreacionCotizacionResultado(ResultadoCreacionCotizacion.Creada, config.Prefijo, numero, idAsiento, Fecha: fecha);
