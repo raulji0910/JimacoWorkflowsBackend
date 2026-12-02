@@ -114,9 +114,13 @@ public partial class CajaService(
         return concepto;
     }
 
+    /// <summary>
+    /// Crear conceptos lo puede hacer también quien gira (2026-12-02, pedido del usuario: la asistente los
+    /// necesita al momento de girar). Renombrar y desactivar sigue siendo solo del administrador.
+    /// </summary>
     public async Task<ConceptoCajaDto> CrearConceptoAsync(int cajaId, GuardarConceptoCajaDto dto, int usuarioId, CancellationToken ct = default)
     {
-        await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
+        await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
         var nombre = NormalizarNombre(dto.Nombre, "El nombre del concepto", 100);
         if (await db.ConceptosCaja.AnyAsync(c => c.CajaId == cajaId && c.Nombre == nombre, ct))
             throw new InvalidOperationException($"Ya existe el concepto \"{nombre}\" en esta caja.");

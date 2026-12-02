@@ -99,13 +99,19 @@ public class CajaServiceTests
     }
 
     [Fact]
-    public async Task ElGiradorNoRecargaNiCreaConceptosNiCambiaElTope()
+    public async Task ElGiradorCreaConceptosPeroNoRecargaNiLosCambiaNiCambiaElTope()
     {
         var c = Crear();
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.RegistrarRecargaAsync(CajaJimaco, new(100_000, null), Girador));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.CrearConceptoAsync(CajaJimaco, new("PAPELERIA"), Girador));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.ActualizarAsync(CajaJimaco, new(3_000_000, 0), Girador));
+
+        // Crear sí (lo necesita al girar); renombrar o desactivar no.
+        var nuevo = await c.Servicio.CrearConceptoAsync(CajaJimaco, new("papelería  oficina"), Girador);
+        Assert.Equal("PAPELERÍA OFICINA", nuevo.Nombre);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.ActualizarConceptoAsync(CajaJimaco, nuevo.Id, new("OTRO", false), Girador));
+        // Solo en la caja de su empresa.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.CrearConceptoAsync(CajaFerrealiados, new("ASEO"), Girador));
     }
 
     // ---------------- Saldo ----------------
