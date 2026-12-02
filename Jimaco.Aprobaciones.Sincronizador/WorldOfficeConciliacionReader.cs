@@ -43,7 +43,8 @@ public class WorldOfficeConciliacionReader(string connectionString)
             WHERE a.prefijo = @Prefijo AND a.Fecha >= @Desde;
             """;
 
-        // IVA del producto (Inventarios.Iva, fracción 0.19): la línea no trae su propio porcentaje.
+        // IVA del renglón (CCA_M_Inventarios.Iva, fracción 0.19), no el de la ficha del producto: en la OC
+        // se puede quitar o cambiar (caso OC 20345, 2026-12-02). Si el renglón no lo trae, el del producto.
         const string sqlRenglones = """
             SELECT
                 c.IdAsientoContable,
@@ -51,7 +52,7 @@ public class WorldOfficeConciliacionReader(string connectionString)
                 inv.Descripción            AS Descripcion,
                 c.Cantidad,
                 c.MontoMonetarioUnitario   AS ValorUnitario,
-                inv.Iva
+                COALESCE(c.Iva, inv.Iva) AS Iva
             FROM CCA_M_Inventarios c
             JOIN [CuentasContables - Asientos] a ON a.IdAsientoContable = c.IdAsientoContable
             LEFT JOIN Inventarios inv ON inv.IdInventario = c.IdInventario

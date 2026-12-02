@@ -118,8 +118,10 @@ public class WorldOfficeReader(string connectionString)
     /// <summary>
     /// Los renglones/ítems reales de la OC (ver esquema-worldoffice-oc.md, sección
     /// "CCA_M_Inventarios") — código y descripción salen de <c>Inventarios</c>, el resto de la
-    /// línea misma. El IVA se toma del producto (<c>Inventarios.Iva</c>) porque la línea no trae su
-    /// propio porcentaje.
+    /// línea misma. El IVA es el del RENGLÓN (<c>CCA_M_Inventarios.Iva</c>, fracción 0.19): el comprador
+    /// puede quitarlo o cambiarlo en la OC (ej. proveedor no responsable de IVA). Antes se tomaba el de
+    /// la ficha del producto y la OC 20345 (2026-12-02) llegó con 19% cuando en WO estaba en 0%.
+    /// Solo si el renglón no lo trae se usa el del producto.
     /// </summary>
     public async Task<IReadOnlyList<RenglonRow>> ObtenerRenglonesAsync(int idAsientoContable, CancellationToken ct = default)
     {
@@ -130,7 +132,7 @@ public class WorldOfficeReader(string connectionString)
                 c.Cantidad,
                 c.UnidadDeMedida     AS UnidadMedida,
                 c.MontoMonetarioUnitario AS ValorUnitario,
-                inv.Iva              AS PorcentajeIva
+                COALESCE(c.Iva, inv.Iva) AS PorcentajeIva
             FROM CCA_M_Inventarios c
             LEFT JOIN Inventarios inv ON inv.IdInventario = c.IdInventario
             WHERE c.IdAsientoContable = @IdAsientoContable
