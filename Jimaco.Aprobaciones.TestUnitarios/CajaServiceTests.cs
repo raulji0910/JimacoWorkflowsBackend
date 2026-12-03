@@ -313,6 +313,69 @@ public class CajaServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 0, igual), Girador));
     }
 
+    [Fact]
+    public async Task GiroConOc_OcConCentavos_PagarElValorAlPesoNoEsDiferencia()
+    {
+        // Producción: la OC 20350 vale 186.999,19 en WO. Pagar 187.000 no pide motivo.
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc1) = CrearOc(c.Db, 86_369.62m, numero: "20347");
+        var (_, oc2) = CrearOc(c.Db, 186_999.19m, numero: "20350");
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 300_000, null, [oc1.Id, oc2.Id]), Girador);
+        giro = await c.Servicio.RecibirVueltaAsync(CajaJimaco, giro.Id, new(24_500, null), Girador);
+
+        var alPeso = new[] { new PagoOrdenCompraGiroDto(oc1.Id, 86_370), new PagoOrdenCompraGiroDto(oc2.Id, 186_999) };
+        // Al peso sin diferencia real: no pide nota, pero tiene que cuadrar (aquí faltan 2.131).
+        var noCuadra = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 0, alPeso), Girador));
+        Assert.Contains("Faltan 2.131", noCuadra.Message);
+        // Lo pagado con centavos no se acepta.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id,
+            new(0, "x", 0, [new PagoOrdenCompraGiroDto(oc1.Id, 86_369.62m), new PagoOrdenCompraGiroDto(oc2.Id, 186_999.19m)]), Girador));
+        // Cobraron 2.131 más en la primera: con motivo cierra.
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id,
+            new(0, "Cobraron flete", 0, [new PagoOrdenCompraGiroDto(oc1.Id, 88_501), new PagoOrdenCompraGiroDto(oc2.Id, 186_999)]), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(275_500, giro.ValorLegalizado);
+    }
+
+    [Fact]
+    public async Task GiroConOc_VueltaConCentavos_SeRecibeAlPesoYCierra()
+    {
+        // Producción, giro #6: OC 217.999,55 con giro de 250.000 → debe 32.000,45.
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 217_999.55m, numero: "20321");
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 250_000, null, [oc.Id]), Girador);
+        Assert.Equal(32_000.45m, giro.VueltaPendiente);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.RecibirVueltaAsync(CajaJimaco, giro.Id, new(32_001, null), Girador));
+        giro = await c.Servicio.RecibirVueltaAsync(CajaJimaco, giro.Id, new(32_000, null), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+    }
+
+    [Fact]
+    public async Task GiroConOc_OcConCentavosQueAlPesoCubreElGiro_QuedaCerrado()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 299_999.60m);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 300_000, null, [oc.Id]), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+    }
+
+    [Fact]
+    public async Task GiroConOc_OcConCentavos_RedondeoSinNota()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 217_999.55m, numero: "20321");
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 250_000, null, [oc.Id]), Girador);
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 32_000, [new PagoOrdenCompraGiroDto(oc.Id, 218_000)]), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(218_000, giro.ValorLegalizado);
+        Assert.Equal("Pago de OC 20321", giro.NotaLegalizacion);
+    }
+
     private static ArchivoGiroCajaDto Archivo(string nombre, string tipo = "image/jpeg", int bytes = 10) =>
         new(nombre, tipo, new MemoryStream(new byte[bytes]));
 

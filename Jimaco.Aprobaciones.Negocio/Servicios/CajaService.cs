@@ -436,7 +436,8 @@ public partial class CajaService(
             giro.FechaLegalizacion = ahora;
             giro.LegalizadoPorUsuarioId = usuarioId;
             giro.NotaLegalizacion = "Pago de " + string.Join(", ", ordenes.Select(o => $"OC {o.NumeroReferencia}"));
-            giro.Estado = totalOc == valor ? EstadoGiroCaja.Cerrado : EstadoGiroCaja.VueltaPendiente;
+            // Las OC traen centavos: si al peso cubren el giro, no queda vuelta por recibir.
+            giro.Estado = Pesos(totalOc) >= valor ? EstadoGiroCaja.Cerrado : EstadoGiroCaja.VueltaPendiente;
         }
 
         db.GirosCaja.Add(giro);
@@ -501,7 +502,8 @@ public partial class CajaService(
         foreach (var o in ordenes)
             ValidarValor(Pagado(o), $"Lo pagado por la OC {o.InstanciaDocumento.NumeroReferencia}");
         var nota = Nota(dto.Nota);
-        var conDiferencia = ordenes.Where(o => Pagado(o) != o.Valor).ToList();
+        // Las OC de WO traen centavos (p. ej. 186.999,19): lo pagado va en pesos y solo es diferencia si cambia el peso.
+        var conDiferencia = ordenes.Where(o => Pagado(o) != Pesos(o.Valor)).ToList();
         if (conDiferencia.Count > 0 && nota is null)
             throw new InvalidOperationException(
                 $"Lo pagado por {string.Join(", ", conDiferencia.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"))} " +
@@ -668,12 +670,13 @@ public partial class CajaService(
             throw new InvalidOperationException($"El giro #{giro.Numero} no tiene vueltas pendientes.");
         var valor = ValidarValor(dto.Valor, "El valor de la vuelta");
         var pendiente = giro.VueltaPendiente;
-        if (valor > pendiente)
-            throw new InvalidOperationException($"La vuelta pendiente del giro #{giro.Numero} es de {FormatoPesos.Miles(pendiente)}.");
+        // La vuelta pendiente puede traer centavos (OC de WO): se recibe al peso.
+        if (valor > Pesos(pendiente))
+            throw new InvalidOperationException($"La vuelta pendiente del giro #{giro.Numero} es de {FormatoPesos.Miles(Pesos(pendiente))}.");
 
         giro.ValorVueltasRecibidas += valor;
         Mover(caja, TipoMovimientoCaja.Vuelta, valor, usuarioId, Nota(dto.Nota) ?? $"Vuelta del giro #{giro.Numero}", giro);
-        if (giro.VueltaPendiente == 0)
+        if (Pesos(giro.VueltaPendiente) == 0)
             giro.Estado = EstadoGiroCaja.Cerrado;
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
@@ -983,6 +986,9 @@ public partial class CajaService(
         EstadoGiroCaja.VueltaPendiente => (ahora - (g.FechaLegalizacion ?? g.Fecha)).TotalHours,
         _ => 0
     };
+
+    /// <summary>Al peso (las OC de WO traen centavos).</summary>
+    public static decimal Pesos(decimal valor) => Math.Round(valor, 0, MidpointRounding.AwayFromZero);
 
     private static decimal ValidarValor(decimal valor, string etiqueta)
     {
