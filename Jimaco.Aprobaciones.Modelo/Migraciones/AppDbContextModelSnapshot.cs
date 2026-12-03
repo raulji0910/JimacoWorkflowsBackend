@@ -341,6 +341,11 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<DateTime?>("FechaActualizacion")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("HorasCorreccionGirador")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(24);
+
                     b.Property<string>("Nombre")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -377,6 +382,7 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                             Id = 1,
                             AvisoSaldoBajoEnviado = false,
                             Empresa = 0,
+                            HorasCorreccionGirador = 24,
                             Nombre = "Caja menor Jimaco",
                             SaldoActual = 0m,
                             SaldoMinimoAlerta = 0m,
@@ -388,6 +394,7 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                             Id = 2,
                             AvisoSaldoBajoEnviado = false,
                             Empresa = 1,
+                            HorasCorreccionGirador = 24,
                             Nombre = "Caja menor Ferrealiados",
                             SaldoActual = 0m,
                             SaldoMinimoAlerta = 0m,

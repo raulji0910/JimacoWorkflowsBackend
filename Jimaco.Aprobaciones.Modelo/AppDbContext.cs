@@ -601,6 +601,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         // ---- Cajas menores (2026-11-27) ----
         modelBuilder.Entity<Caja>(e =>
         {
+            e.Property(c => c.HorasCorreccionGirador).HasDefaultValue(24);
             e.HasIndex(c => c.Empresa).IsUnique();
             e.Property(c => c.Tope).HasPrecision(18, 2);
             e.Property(c => c.SaldoMinimoAlerta).HasPrecision(18, 2);

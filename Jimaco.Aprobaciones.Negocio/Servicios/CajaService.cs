@@ -82,6 +82,12 @@ public partial class CajaService(
         if (dto.SaldoMinimoAlerta < 0 || dto.SaldoMinimoAlerta > dto.Tope)
             throw new InvalidOperationException("El saldo mínimo para avisar debe estar entre 0 y el tope.");
 
+        if (dto.HorasCorreccionGirador is { } horas)
+        {
+            if (horas < 0 || horas > 720)
+                throw new InvalidOperationException("Las horas para corregir giros van de 0 a 720 (30 días).");
+            caja.HorasCorreccionGirador = horas;
+        }
         caja.Tope = Math.Round(dto.Tope, 0);
         caja.SaldoMinimoAlerta = Math.Round(dto.SaldoMinimoAlerta, 0);
         // Encender guarda la hora: solo las OC que lleguen al paso de entrega desde ahora exigen giro.
@@ -366,7 +372,7 @@ public partial class CajaService(
     public async Task<GiroCajaDto> ObtenerGiroAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default)
     {
         await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
-        return await GiroDtoAsync(cajaId, giroId, ct);
+        return await GiroDtoAsync(cajaId, giroId, ct, usuarioId);
     }
 
     public async Task<GiroCajaDto> CrearGiroAsync(int cajaId, CrearGiroCajaDto dto, int usuarioId, CancellationToken ct = default)
@@ -446,7 +452,7 @@ public partial class CajaService(
         await RevisarSaldoBajoAsync(caja, ct);
         if (giro.Estado == EstadoGiroCaja.VueltaPendiente)
             await AvisarVueltaPendienteAsync(caja, giro.Id, ct);
-        return await GiroDtoAsync(cajaId, giro.Id, ct);
+        return await GiroDtoAsync(cajaId, giro.Id, ct, usuarioId);
     }
 
     public async Task<GiroCajaDto> LegalizarGiroAsync(int cajaId, int giroId, LegalizarGiroCajaDto dto, int usuarioId, CancellationToken ct = default)
@@ -479,7 +485,7 @@ public partial class CajaService(
 
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
-        return await GiroDtoAsync(cajaId, giro.Id, ct);
+        return await GiroDtoAsync(cajaId, giro.Id, ct, usuarioId);
     }
 
     /// <summary>
@@ -534,7 +540,7 @@ public partial class CajaService(
 
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
-        return await GiroDtoAsync(caja.Id, giro.Id, ct);
+        return await GiroDtoAsync(caja.Id, giro.Id, ct, usuarioId);
     }
 
     /// <summary>
@@ -636,7 +642,7 @@ public partial class CajaService(
         {
             foreach (var (_, _, contenido) in listos) contenido.Dispose();
         }
-        return await GiroDtoAsync(cajaId, giro.Id, ct);
+        return await GiroDtoAsync(cajaId, giro.Id, ct, usuarioId);
     }
 
     public async Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default)
@@ -659,7 +665,7 @@ public partial class CajaService(
             throw new InvalidOperationException("El giro está anulado.");
         db.AdjuntosGirosCaja.Remove(adjunto);
         await GuardarAsync(ct);
-        return await GiroDtoAsync(cajaId, giroId, ct);
+        return await GiroDtoAsync(cajaId, giroId, ct, usuarioId);
     }
 
     public async Task<GiroCajaDto> RecibirVueltaAsync(int cajaId, int giroId, RecibirVueltaDto dto, int usuarioId, CancellationToken ct = default)
@@ -680,12 +686,12 @@ public partial class CajaService(
             giro.Estado = EstadoGiroCaja.Cerrado;
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
-        return await GiroDtoAsync(cajaId, giro.Id, ct);
+        return await GiroDtoAsync(cajaId, giro.Id, ct, usuarioId);
     }
 
     public async Task<GiroCajaDto> AnularGiroAsync(int cajaId, int giroId, AnularDto dto, int usuarioId, CancellationToken ct = default)
     {
-        var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
+        var (caja, admin, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
         var giro = await db.GirosCaja
             .Include(g => g.Movimientos)
             .Include(g => g.OrdenesCompra).ThenInclude(o => o.InstanciaDocumento).ThenInclude(i => i.PasoActual)
@@ -694,6 +700,16 @@ public partial class CajaService(
         var motivo = Motivo(dto);
         if (giro.Estado == EstadoGiroCaja.Anulado)
             throw new InvalidOperationException("El giro ya está anulado.");
+        // 2026-12-03: quien giró puede anular/corregir SUS giros dentro del plazo de la caja; el administrador, siempre.
+        if (!admin)
+        {
+            if (giro.GiradoPorUsuarioId != usuarioId)
+                throw new UnauthorizedAccessException($"Solo el administrador de la {caja.Nombre} o quien hizo el giro #{giro.Numero} lo puede anular.");
+            if (!DentroDelPlazo(caja, giro))
+                throw new UnauthorizedAccessException(caja.HorasCorreccionGirador == 0
+                    ? $"Solo el administrador de la {caja.Nombre} puede anular giros."
+                    : $"Pasaron más de {caja.HorasCorreccionGirador} horas desde el giro #{giro.Numero}: ya solo lo puede anular el administrador de la caja.");
+        }
         // 2026-12-03 (pedido del usuario): también se anula un giro ya legalizado o con vueltas, para
         // corregir valores mal ingresados. Se reversan todos sus movimientos (giro y vueltas) y queda el
         // rastro en el historial; editar valores no se permite. El candado de la OC aprobada se mantiene.
@@ -717,13 +733,15 @@ public partial class CajaService(
         giro.MotivoAnulacion = motivo;
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
-        return await GiroDtoAsync(cajaId, giro.Id, ct);
+        if (!admin)
+            await AvisarAnulacionAsync(caja, giro.Id, usuarioId, ct);
+        return await GiroDtoAsync(cajaId, giro.Id, ct, usuarioId);
     }
 
     public async Task<(byte[] Pdf, string NombreArchivo)> GenerarPdfGiroAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default)
     {
         await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
-        var giro = await GiroDtoAsync(cajaId, giroId, ct);
+        var giro = await GiroDtoAsync(cajaId, giroId, ct, usuarioId);
         var pdf = GiroCajaPdfGenerador.Generar(giro);
         return (pdf, $"Giro-caja-{giro.Empresa.Nombre()}-{giro.Numero}.pdf");
     }
@@ -766,6 +784,26 @@ public partial class CajaService(
     }
 
     // ================= Avisos =================
+
+    private bool DentroDelPlazo(Caja caja, GiroCaja giro) =>
+        caja.HorasCorreccionGirador > 0 && Ahora - giro.Fecha <= TimeSpan.FromHours(caja.HorasCorreccionGirador);
+
+    /// <summary>Un girador anuló un giro: se avisa a los administradores de la caja.</summary>
+    private async Task AvisarAnulacionAsync(Caja caja, int giroId, int usuarioId, CancellationToken ct)
+    {
+        var giro = await db.GirosCaja.AsNoTracking()
+            .Include(g => g.BeneficiarioCaja).Include(g => g.ConceptoCaja)
+            .FirstAsync(g => g.Id == giroId, ct);
+        var quien = await db.Usuarios.AsNoTracking().Where(u => u.Id == usuarioId).Select(u => u.Nombre).FirstOrDefaultAsync(ct) ?? "Un girador";
+        var asunto = $"[Jimaco Aprobaciones] {caja.Nombre}: {quien} anuló el giro #{giro.Numero} ({FormatoPesos.Miles(giro.ValorEntregado)})";
+        var cuerpo = $"""
+            <p><strong>{H(quien)}</strong> anuló el giro <strong>#{giro.Numero}</strong> de la {H(caja.Nombre)}:
+            {FormatoPesos.Miles(giro.ValorEntregado)} entregados a {H(giro.BeneficiarioCaja.Nombre)} ({H(giro.ConceptoCaja.Nombre)}).</p>
+            <p>Motivo: <em>{H(giro.MotivoAnulacion)}</em></p>
+            <p>El efectivo volvió a la caja. Si lo está corrigiendo, el giro nuevo aparece en la caja.</p>
+            """;
+        await AvisarResponsablesAsync(caja, asunto, cuerpo, ct, soloAdministradores: true);
+    }
 
     private async Task AvisarVueltaPendienteAsync(Caja caja, int giroId, CancellationToken ct)
     {
@@ -939,7 +977,7 @@ public partial class CajaService(
             Math.Max(0, caja.Tope - caja.SaldoActual),
             caja.SaldoMinimoAlerta > 0 && caja.SaldoActual < caja.SaldoMinimoAlerta,
             admin, girador, caja.FechaActualizacion, caja.ActualizadoPorUsuario?.Nombre,
-            caja.ExigirGiroDesde, esperando.Count, esperando.Sum());
+            caja.ExigirGiroDesde, esperando.Count, esperando.Sum(), caja.HorasCorreccionGirador);
     }
 
     private IQueryable<MovimientoCajaDto> ProyectarMovimientos(IQueryable<MovimientoCaja> consulta) =>
@@ -952,7 +990,7 @@ public partial class CajaService(
     private async Task<MovimientoCajaDto> MovimientoDtoAsync(int movimientoId, CancellationToken ct) =>
         await ProyectarMovimientos(db.MovimientosCaja.AsNoTracking().Where(m => m.Id == movimientoId)).FirstAsync(ct);
 
-    private async Task<GiroCajaDto> GiroDtoAsync(int cajaId, int giroId, CancellationToken ct)
+    private async Task<GiroCajaDto> GiroDtoAsync(int cajaId, int giroId, CancellationToken ct, int? usuarioId = null)
     {
         var g = await db.GirosCaja.AsNoTracking()
             .Include(x => x.Caja).Include(x => x.BeneficiarioCaja).Include(x => x.ConceptoCaja)
@@ -972,7 +1010,13 @@ public partial class CajaService(
             g.FechaAnulacion, g.AnuladoPorUsuario?.Nombre, g.MotivoAnulacion,
             g.OrdenesCompra.Select(o => new OrdenCompraGiroDto(o.InstanciaDocumentoId, o.InstanciaDocumento.NumeroReferencia,
                 o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre, o.ValorPagado ?? o.Valor)).ToList(),
-            movimientos, adjuntos);
+            movimientos, adjuntos, usuarioId is int u && g.Estado != EstadoGiroCaja.Anulado && await PuedeAnularAsync(g, u, ct));
+    }
+
+    private async Task<bool> PuedeAnularAsync(GiroCaja giro, int usuarioId, CancellationToken ct)
+    {
+        var (admin, girador) = (await PermisosAsync(usuarioId, ct)).Para(giro.Caja.Empresa);
+        return admin || (girador && giro.GiradoPorUsuarioId == usuarioId && DentroDelPlazo(giro.Caja, giro));
     }
 
     private static BeneficiarioCajaDto MapearBeneficiario(BeneficiarioCaja b) =>

@@ -40,6 +40,12 @@ public class Caja
     /// </summary>
     public DateTime? ExigirGiroDesde { get; set; }
 
+    /// <summary>
+    /// Horas que tiene quien giró para anular o corregir SUS giros (2026-12-03, pedido del usuario: "dejamos
+    /// en parámetros la cantidad de horas"). 0 = solo el administrador. El administrador no tiene límite.
+    /// </summary>
+    public int HorasCorreccionGirador { get; set; } = 24;
+
     /// <summary>Último aviso de saldo bajo: se avisa una vez cada vez que el saldo cruza el mínimo.</summary>
     public bool AvisoSaldoBajoEnviado { get; set; }
 

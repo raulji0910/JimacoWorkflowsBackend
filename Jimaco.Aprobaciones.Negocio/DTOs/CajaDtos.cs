@@ -28,13 +28,15 @@ public record CajaResumenDto(
     // "Exigir giro a las OC" (null = apagado) y las OC que hoy lo están esperando (llegaron después).
     DateTime? ExigirGiroDesde,
     int OrdenesEsperandoGiro,
-    decimal ValorOrdenesEsperandoGiro);
+    decimal ValorOrdenesEsperandoGiro,
+    int HorasCorreccionGirador = 24);
 
 public record ConceptoCajaDto(int Id, string Nombre, bool Activo, bool EsPagoOrdenCompra = false);
 
 public record GuardarConceptoCajaDto(string Nombre, bool Activo = true);
 
-public record ActualizarCajaDto(decimal Tope, decimal SaldoMinimoAlerta, bool ExigirGiro = false);
+/// <summary><paramref name="HorasCorreccionGirador"/> null = no cambia.</summary>
+public record ActualizarCajaDto(decimal Tope, decimal SaldoMinimoAlerta, bool ExigirGiro = false, int? HorasCorreccionGirador = null);
 
 public record BeneficiarioCajaDto(int Id, string Nombre, string Cedula, string? Telefono, string? Correo, bool? EsInterno, bool Activo);
 
@@ -163,7 +165,9 @@ public record GiroCajaDto(
     string? MotivoAnulacion,
     IReadOnlyList<OrdenCompraGiroDto> OrdenesCompra,
     IReadOnlyList<MovimientoCajaDto> Movimientos,
-    IReadOnlyList<AdjuntoGiroCajaDto> Adjuntos);
+    IReadOnlyList<AdjuntoGiroCajaDto> Adjuntos,
+    // Si quien consulta puede anular/corregir este giro (administrador, o quien lo giró dentro del plazo).
+    bool PuedeAnular = false);
 
 public record FiltroHistorialCajaDto(
     DateTime? Desde = null,

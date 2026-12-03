@@ -387,8 +387,7 @@ public class CajaServiceTests
         Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
         Assert.Equal(430_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
 
-        // Solo el administrador, y con motivo.
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("valor mal"), Girador));
+        // Con motivo.
         await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new(" "), Admin));
 
         giro = await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("Valor utilizado mal ingresado"), Admin);
@@ -411,6 +410,48 @@ public class CajaServiceTests
         Assert.Single(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
         Assert.Equal(1_000_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
         // (OC ya aprobada → no se anula: GiroConOcYaAprobada_NoSePuedeAnular.)
+    }
+
+    [Fact]
+    public async Task Girador_AnulaSusGirosDentroDelPlazo_YAvisaAlAdministrador()
+    {
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, []), Girador);
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(100_000, null, 0), Girador);
+        Assert.True((await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Girador)).PuedeAnular);
+        Assert.Equal(24, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).HorasCorreccionGirador);
+
+        giro = await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("Valor mal digitado"), Girador);
+
+        Assert.Equal(EstadoGiroCaja.Anulado, giro.Estado);
+        Assert.False(giro.PuedeAnular);
+        c.Avisos.Verify(a => a.NotificarHtmlAsync(null, Admin, It.Is<string>(s => s.Contains("anuló el giro #" + giro.Numero)), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+        c.Avisos.Verify(a => a.NotificarHtmlAsync(null, Girador, It.Is<string>(s => s.Contains("anuló el giro")), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Girador_NoAnulaFueraDelPlazo_NiConPlazoCero_ElAdministradorSiempre()
+    {
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, []), Girador);
+        c.Reloj.Ahora = c.Reloj.Ahora.AddHours(25);
+        Assert.False((await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Girador)).PuedeAnular);
+        var fuera = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("tarde"), Girador));
+        Assert.Contains("24 horas", fuera.Message);
+
+        // El administrador sube el plazo a 48 h: vuelve a poder.
+        await c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_000_000, 0, HorasCorreccionGirador: 48), Admin);
+        Assert.True((await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Girador)).PuedeAnular);
+        // Con 0, solo el administrador.
+        await c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_000_000, 0, HorasCorreccionGirador: 0), Admin);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("x"), Girador));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.ActualizarAsync(CajaJimaco, new ActualizarCajaDto(2_000_000, 0, HorasCorreccionGirador: 1000), Admin));
+        Assert.True((await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Admin)).PuedeAnular);
+        giro = await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("Lo anula el administrador"), Admin);
+        Assert.Equal(EstadoGiroCaja.Anulado, giro.Estado);
     }
 
     private static ArchivoGiroCajaDto Archivo(string nombre, string tipo = "image/jpeg", int bytes = 10) =>
@@ -562,7 +603,8 @@ public class CajaServiceTests
     {
         var c = Crear();
         await Recargar(c, 300_000);
-        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Girador);
+        // Lo giró el administrador: el girador no lo puede anular (solo los suyos, dentro del plazo).
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Admin);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("error"), Girador));
         giro = await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("Se giró a la persona equivocada"), Admin);
