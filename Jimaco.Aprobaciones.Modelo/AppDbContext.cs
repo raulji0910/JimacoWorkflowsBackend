@@ -664,6 +664,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasKey(o => new { o.GiroCajaId, o.InstanciaDocumentoId });
             e.HasIndex(o => o.InstanciaDocumentoId);
             e.Property(o => o.Valor).HasPrecision(18, 2);
+            e.Property(o => o.ValorPagado).HasPrecision(18, 2);
             e.HasOne(o => o.GiroCaja).WithMany(g => g.OrdenesCompra).HasForeignKey(o => o.GiroCajaId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(o => o.InstanciaDocumento).WithMany().HasForeignKey(o => o.InstanciaDocumentoId).OnDelete(DeleteBehavior.NoAction);
         });

@@ -64,7 +64,7 @@ public static class GiroCajaPdfGenerador
                     {
                         Celda(t, "Paga las OC");
                         t.Cell().ColumnSpan(3).PaddingVertical(2).Text(string.Join(", ",
-                            g.OrdenesCompra.Select(o => $"OC {o.NumeroReferencia} {o.Proveedor} ({Pesos(o.Valor)})")));
+                            g.OrdenesCompra.Select(o => $"OC {o.NumeroReferencia} {o.Proveedor} ({Pesos(o.Valor)}" + (o.ValorPagado != o.Valor ? $", pagado {Pesos(o.ValorPagado)}" : "") + ")")));
                     }
                     if (!string.IsNullOrWhiteSpace(g.Nota))
                     {

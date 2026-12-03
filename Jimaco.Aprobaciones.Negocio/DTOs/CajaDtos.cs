@@ -60,7 +60,15 @@ public record CrearGiroCajaDto(
 /// Legalización cuadrada (2026-12-03): lo utilizado no puede pasar de lo girado y en el mismo paso se
 /// registran las vueltas que entrega la persona. Utilizado + vueltas tiene que dar exacto lo girado.
 /// </summary>
-public record LegalizarGiroCajaDto(decimal ValorGastado, string? Nota, decimal? ValorVueltas = null);
+/// <summary>
+/// Legalización cuadrada. En un giro de OC (con vuelta pendiente) va <paramref name="PagosOc"/> con lo que de verdad
+/// se pagó por cada OC; ahí <paramref name="ValorGastado"/> se ignora (es la suma de los pagos) y
+/// <paramref name="ValorVueltas"/> son las vueltas que entrega ahora, además de las ya recibidas.
+/// </summary>
+public record LegalizarGiroCajaDto(decimal ValorGastado, string? Nota, decimal? ValorVueltas = null,
+    IReadOnlyList<PagoOrdenCompraGiroDto>? PagosOc = null);
+
+public record PagoOrdenCompraGiroDto(int InstanciaDocumentoId, decimal ValorPagado);
 
 /// <summary>Archivo recibido para adjuntar a un giro (el controlador abre el stream).</summary>
 public record ArchivoGiroCajaDto(string NombreArchivo, string? ContentType, Stream Contenido);
@@ -72,7 +80,9 @@ public record RecibirVueltaDto(decimal Valor, string? Nota);
 
 public record AnularDto(string Motivo);
 
-public record OrdenCompraGiroDto(int InstanciaDocumentoId, string? NumeroReferencia, string? Proveedor, decimal Valor, string? PasoActual);
+/// <summary><paramref name="ValorPagado"/>: lo que de verdad se pagó (igual a <paramref name="Valor"/> si no hubo diferencia).</summary>
+public record OrdenCompraGiroDto(int InstanciaDocumentoId, string? NumeroReferencia, string? Proveedor, decimal Valor, string? PasoActual,
+    decimal ValorPagado);
 
 /// <summary>OC de contado esperando el pago en efectivo del asistente (paso que exige giro) y sin giro todavía.</summary>
 public record OrdenCompraPendientePagoDto(int InstanciaDocumentoId, string? NumeroReferencia, string? Proveedor, decimal Valor,

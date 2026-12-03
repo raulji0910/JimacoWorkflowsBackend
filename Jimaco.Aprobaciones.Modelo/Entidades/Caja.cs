@@ -283,4 +283,10 @@ public class GiroCajaOrdenCompra
     public InstanciaDocumento InstanciaDocumento { get; set; } = null!;
 
     public decimal Valor { get; set; }
+
+    /// <summary>
+    /// Lo que de verdad se le pagó al proveedor por esta OC, cuando no fue lo de WO (2026-12-03: "o les cobran
+    /// más o les cobran menos"). Null = se pagó exactamente <see cref="Valor"/>.
+    /// </summary>
+    public decimal? ValorPagado { get; set; }
 }

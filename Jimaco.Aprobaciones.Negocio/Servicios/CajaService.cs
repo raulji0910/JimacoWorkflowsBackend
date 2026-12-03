@@ -452,6 +452,8 @@ public partial class CajaService(
     {
         var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
         var giro = await CargarGiroAsync(cajaId, giroId, ct);
+        if (giro.Estado == EstadoGiroCaja.VueltaPendiente)
+            return await LegalizarGiroOrdenesCompraAsync(caja, giro, dto, usuarioId, ct);
         if (giro.Estado != EstadoGiroCaja.Abierto)
             throw new InvalidOperationException($"El giro #{giro.Numero} ya está legalizado.");
         var (utilizado, vueltas) = ValidarCuadre(giro.ValorEntregado, dto.ValorGastado, dto.ValorVueltas);
@@ -477,6 +479,60 @@ public partial class CajaService(
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
         return await GiroDtoAsync(cajaId, giro.Id, ct);
+    }
+
+    /// <summary>
+    /// Giro de OC con vuelta pendiente (2026-12-03): al proveedor le cobraron más o menos que la OC, así que la
+    /// "vuelta" que falta nunca va a llegar. Se escribe lo que de verdad se pagó por cada OC y las vueltas que
+    /// entrega ahora; con lo ya recibido tiene que cuadrar exacto con lo girado. Si algún pago difiere de la OC,
+    /// la nota es obligatoria. Lo hace quien gira o el administrador. En WO no se toca nada.
+    /// </summary>
+    private async Task<GiroCajaDto> LegalizarGiroOrdenesCompraAsync(Caja caja, GiroCaja giro, LegalizarGiroCajaDto dto, int usuarioId, CancellationToken ct)
+    {
+        var ordenes = await db.GirosCajaOrdenesCompra.Include(o => o.InstanciaDocumento)
+            .Where(o => o.GiroCajaId == giro.Id).OrderBy(o => o.InstanciaDocumentoId).ToListAsync(ct);
+        if (ordenes.Count == 0)
+            throw new InvalidOperationException($"El giro #{giro.Numero} no paga OC: registra la vuelta con \"Recibir vuelta\".");
+        var pagos = dto.PagosOc ?? [];
+        if (pagos.Count != ordenes.Count || pagos.Select(p => p.InstanciaDocumentoId).Distinct().Count() != ordenes.Count
+            || ordenes.Any(o => pagos.All(p => p.InstanciaDocumentoId != o.InstanciaDocumentoId)))
+            throw new InvalidOperationException("Escribe lo que se pagó por cada una de las OC del giro.");
+        decimal Pagado(GiroCajaOrdenCompra o) => pagos.First(p => p.InstanciaDocumentoId == o.InstanciaDocumentoId).ValorPagado;
+        foreach (var o in ordenes)
+            ValidarValor(Pagado(o), $"Lo pagado por la OC {o.InstanciaDocumento.NumeroReferencia}");
+        var nota = Nota(dto.Nota);
+        var conDiferencia = ordenes.Where(o => Pagado(o) != o.Valor).ToList();
+        if (conDiferencia.Count > 0 && nota is null)
+            throw new InvalidOperationException(
+                $"Lo pagado por {string.Join(", ", conDiferencia.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"))} " +
+                "no es el valor de la OC: escribe en la nota el motivo de la diferencia.");
+
+        var utilizado = ordenes.Sum(Pagado);
+        var nuevas = dto.ValorVueltas ?? throw new InvalidOperationException("Escribe las vueltas que entrega ahora (0 si ya no hay más).");
+        if (nuevas < 0 || nuevas != Math.Round(nuevas, 0))
+            throw new InvalidOperationException("Las vueltas no son válidas (en pesos, sin centavos).");
+        ValidarCuadre(giro.ValorEntregado, utilizado, giro.ValorVueltasRecibidas + nuevas);
+
+        foreach (var o in ordenes)
+            o.ValorPagado = Pagado(o) == o.Valor ? null : Pagado(o);
+        var ocs = "Pago de " + string.Join(", ", ordenes.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"));
+        giro.ValorLegalizado = utilizado;
+        giro.FechaLegalizacion = Ahora;
+        giro.LegalizadoPorUsuarioId = usuarioId;
+        giro.NotaLegalizacion = nota is null ? ocs : $"{ocs}. {nota}";
+        giro.UltimoRecordatorio = null;
+        giro.Estado = EstadoGiroCaja.Cerrado;
+        if (nuevas > 0)
+        {
+            giro.ValorVueltasRecibidas += nuevas;
+            Mover(caja, TipoMovimientoCaja.Vuelta, nuevas, usuarioId, $"Vueltas del giro #{giro.Numero} al legalizar lo pagado por las OC", giro);
+        }
+        else
+            caja.Version = Guid.NewGuid();
+
+        await GuardarAsync(ct);
+        await RevisarSaldoBajoAsync(caja, ct);
+        return await GiroDtoAsync(caja.Id, giro.Id, ct);
     }
 
     /// <summary>
@@ -914,7 +970,7 @@ public partial class CajaService(
             g.NotaLegalizacion, g.ValorVueltasRecibidas, g.VueltaPendiente, adjuntos.Count > 0, adjuntos.FirstOrDefault()?.NombreArchivo,
             g.FechaAnulacion, g.AnuladoPorUsuario?.Nombre, g.MotivoAnulacion,
             g.OrdenesCompra.Select(o => new OrdenCompraGiroDto(o.InstanciaDocumentoId, o.InstanciaDocumento.NumeroReferencia,
-                o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre)).ToList(),
+                o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre, o.ValorPagado ?? o.Valor)).ToList(),
             movimientos, adjuntos);
     }
 

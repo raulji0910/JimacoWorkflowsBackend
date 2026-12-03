@@ -1355,6 +1355,10 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<decimal?>("ValorPagado")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.HasKey("GiroCajaId", "InstanciaDocumentoId");
 
                     b.HasIndex("InstanciaDocumentoId");

@@ -239,6 +239,80 @@ public class CajaServiceTests
         Assert.Equal(830_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
     }
 
+    // ---------------- Giro de OC: lo pagado de verdad (2026-12-03) ----------------
+
+    [Fact]
+    public async Task GiroConOc_CobraronMas_SeLegalizaConLoPagadoYLaNotaYQuedaCerrado()
+    {
+        // El caso real del giro #7: OC por 86.369 + 187.000, giro de 300.000, devolvieron 24.500 (cobraron 2.131 más).
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc1) = CrearOc(c.Db, 86_369, numero: "20347");
+        var (_, oc2) = CrearOc(c.Db, 187_000, numero: "20350");
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 300_000, null, [oc1.Id, oc2.Id]), Girador);
+        giro = await c.Servicio.RecibirVueltaAsync(CajaJimaco, giro.Id, new(24_500, null), Girador);
+        Assert.Equal(2_131, giro.VueltaPendiente);
+
+        var pagos = new[] { new PagoOrdenCompraGiroDto(oc1.Id, 88_500), new PagoOrdenCompraGiroDto(oc2.Id, 187_000) };
+        // Con diferencia y sin nota no deja.
+        var sinNota = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, " ", 0, pagos), Girador));
+        Assert.Contains("OC 20347", sinNota.Message);
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, "El proveedor cobró el flete", 0, pagos), Girador);
+
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(275_500, giro.ValorLegalizado);
+        Assert.Equal(0, giro.VueltaPendiente);
+        Assert.Equal("Pago de OC 20347, OC 20350. El proveedor cobró el flete", giro.NotaLegalizacion);
+        Assert.Equal(88_500, giro.OrdenesCompra.Single(o => o.NumeroReferencia == "20347").ValorPagado);
+        Assert.Equal(86_369, giro.OrdenesCompra.Single(o => o.NumeroReferencia == "20347").Valor);
+        Assert.Equal(187_000, giro.OrdenesCompra.Single(o => o.NumeroReferencia == "20350").ValorPagado);
+        Assert.Equal(724_500, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        Assert.Null(c.Db.GirosCajaOrdenesCompra.Single(o => o.InstanciaDocumentoId == oc2.Id).ValorPagado);
+    }
+
+    [Fact]
+    public async Task GiroConOc_CobraronMenos_LasVueltasDeMasEntranAlLegalizar_ElAdministradorTambienPuede()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 170_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 200_000, null, [oc.Id]), Girador);
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id,
+            new(0, "Descuento del proveedor", 40_000, [new PagoOrdenCompraGiroDto(oc.Id, 160_000)]), Admin);
+
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(160_000, giro.ValorLegalizado);
+        Assert.Equal(40_000, giro.ValorVueltasRecibidas);
+        Assert.Equal(840_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+    }
+
+    [Fact]
+    public async Task GiroConOc_SinDiferencia_NoPideNota_YSiNoCuadraNoDeja()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 170_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 200_000, null, [oc.Id]), Girador);
+        var igual = new[] { new PagoOrdenCompraGiroDto(oc.Id, 170_000) };
+
+        var noCuadra = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 20_000, igual), Girador));
+        Assert.Contains("Faltan 10.000", noCuadra.Message);
+        // Sin los pagos de las OC no deja.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(170_000, null, 30_000), Girador));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 30_000, [new PagoOrdenCompraGiroDto(oc.Id + 99, 170_000)]), Girador));
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 30_000, igual), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(170_000, giro.OrdenesCompra.Single().ValorPagado);
+        // Ya cerrado: no se vuelve a legalizar.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 0, igual), Girador));
+    }
+
     private static ArchivoGiroCajaDto Archivo(string nombre, string tipo = "image/jpeg", int bytes = 10) =>
         new(nombre, tipo, new MemoryStream(new byte[bytes]));
 
@@ -682,7 +756,7 @@ public class CajaServiceTests
         var giro = new GiroCajaDto(1, 1, Empresa.Jimaco, 7, EstadoGiroCaja.VueltaPendiente, new DateTime(2026, 11, 27, 15, 0, 0),
             new BeneficiarioCajaDto(1, "PEDRO LOGISTICA", "1010", null, null, true, true), new ConceptoCajaDto(1, "PAGO OC", true),
             500_000, "Pago proveedor", "Asistente", 450_000, DateTime.UtcNow, "Asistente", null, 0, 50_000, false, null, null, null, null,
-            [new OrdenCompraGiroDto(10, "20101", "FERRETERIA X", 450_000, "Entrega Asistente Gerencia")], [], []);
+            [new OrdenCompraGiroDto(10, "20101", "FERRETERIA X", 450_000, "Entrega Asistente Gerencia", 450_000)], [], []);
 
         var pdf = GiroCajaPdfGenerador.Generar(giro);
 
