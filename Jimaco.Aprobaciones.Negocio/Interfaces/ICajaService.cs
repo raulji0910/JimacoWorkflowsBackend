@@ -1,3 +1,4 @@
+using Jimaco.Aprobaciones.Modelo.Entidades;
 using Jimaco.Aprobaciones.Negocio.DTOs;
 
 namespace Jimaco.Aprobaciones.Negocio.Interfaces;
@@ -24,12 +25,15 @@ public interface ICajaService
     Task<HistorialCajaDto> HistorialAsync(int cajaId, FiltroHistorialCajaDto filtro, int usuarioId, CancellationToken ct = default);
 
     Task<IReadOnlyList<OrdenCompraPendientePagoDto>> OrdenesCompraPendientesAsync(int cajaId, int usuarioId, CancellationToken ct = default);
-    Task<IReadOnlyList<GiroCajaResumenDto>> ListarGirosAsync(int cajaId, bool soloPendientes, int usuarioId, CancellationToken ct = default);
+    Task<GirosCajaPaginaDto> ListarGirosAsync(int cajaId, FiltroGirosCajaDto filtro, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> ObtenerGiroAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> CrearGiroAsync(int cajaId, CrearGiroCajaDto dto, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> LegalizarGiroAsync(int cajaId, int giroId, LegalizarGiroCajaDto dto, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> SubirSoporteAsync(int cajaId, int giroId, string nombreArchivo, string? contentType, Stream contenido, int usuarioId, CancellationToken ct = default);
     Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirSoporteAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default);
+    Task<GiroCajaDto> AgregarAdjuntosAsync(int cajaId, int giroId, EtapaAdjuntoGiroCaja etapa, IReadOnlyList<ArchivoGiroCajaDto> archivos, int usuarioId, CancellationToken ct = default);
+    Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default);
+    Task<GiroCajaDto> EliminarAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> RecibirVueltaAsync(int cajaId, int giroId, RecibirVueltaDto dto, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> AnularGiroAsync(int cajaId, int giroId, AnularDto dto, int usuarioId, CancellationToken ct = default);
     Task<(byte[] Pdf, string NombreArchivo)> GenerarPdfGiroAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default);

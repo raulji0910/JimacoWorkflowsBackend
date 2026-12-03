@@ -20,8 +20,9 @@ namespace Jimaco.Aprobaciones.Negocio.Servicios;
 /// <item>Dos roles por empresa: administrador (tope, conceptos, recargas, arqueos, anulaciones) y
 /// girador (giros, legalizaciones, vueltas). El administrador también puede girar.</item>
 /// <item>Nunca se gira ni se reintegra más del efectivo que hay en la caja en ese momento.</item>
-/// <item>Toda plata que sale se legaliza: cuánto se gastó, por qué concepto y a quién. Si sobró, queda
-/// vuelta pendiente; si gastó de más, el reintegro se paga al legalizar.</item>
+/// <item>Toda plata que sale se legaliza: cuánto se utilizó y, en el mismo paso, las vueltas que entrega.
+/// Utilizado + vueltas = girado, exacto; lo utilizado nunca pasa de lo girado (2026-12-03, antes quedaba
+/// vuelta pendiente o se pagaba reintegro).</item>
 /// <item>Un giro puede pagar OC de contado hasta $300.000 (ver <see cref="ReglaGiroCaja"/>: paso del rol que gira la caja):
 /// se legaliza solo por la suma de las OC y la diferencia queda como vuelta pendiente (ej. 500.000
 /// para OC de 450.000 → 50.000), con aviso al girador y al administrador.</item>
@@ -38,6 +39,17 @@ public partial class CajaService(
     public const decimal ValorMaximoMovimiento = 100_000_000m;
     public const double HorasEntreRecordatorios = 24;
     private const long TamanoMaximoSoporte = 15_000_000;
+    public const int MaximoArchivosPorCarga = 10;
+
+    /// <summary>Fotos, PDF y documentos de Office (2026-12-03: "fotos y/o archivos").</summary>
+    private static readonly HashSet<string> TiposArchivoPermitidos = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    };
     private readonly ILogger<CajaService> log = logger ?? NullLogger<CajaService>.Instance;
 
     // ================= Cajas =================
@@ -272,11 +284,15 @@ public partial class CajaService(
         if (filtro.Tipo is { } tipo) consulta = consulta.Where(m => m.Tipo == tipo);
         if (filtro.BeneficiarioId is { } beneficiarioId) consulta = consulta.Where(m => m.GiroCaja != null && m.GiroCaja.BeneficiarioCajaId == beneficiarioId);
         if (filtro.ConceptoId is { } conceptoId) consulta = consulta.Where(m => m.GiroCaja != null && m.GiroCaja.ConceptoCajaId == conceptoId);
-        foreach (var palabra in (filtro.Texto ?? "").Trim().ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var palabra in Palabras(filtro.Texto))
+        {
+            var numeroGiro = NumeroDeGiro(palabra);
             consulta = consulta.Where(m =>
                 (m.Nota != null && m.Nota.ToUpper().Contains(palabra)) ||
                 (m.GiroCaja != null && (m.GiroCaja.BeneficiarioCaja.Nombre.Contains(palabra) || m.GiroCaja.BeneficiarioCaja.Cedula.Contains(palabra) ||
+                    m.GiroCaja.ConceptoCaja.Nombre.Contains(palabra) || m.GiroCaja.Numero == numeroGiro ||
                     m.GiroCaja.OrdenesCompra.Any(o => o.InstanciaDocumento.NumeroReferencia != null && o.InstanciaDocumento.NumeroReferencia.Contains(palabra)))));
+        }
 
         var total = await consulta.CountAsync(ct);
         var validos = consulta.Where(m => !m.Anulado);
@@ -300,23 +316,51 @@ public partial class CajaService(
             .ToListAsync(ct);
     }
 
-    public async Task<IReadOnlyList<GiroCajaResumenDto>> ListarGirosAsync(int cajaId, bool soloPendientes, int usuarioId, CancellationToken ct = default)
+    /// <summary>
+    /// Pestañas Pendientes y Giros (2026-12-03: con los mismos filtros que el historial — fechas, concepto,
+    /// estado y texto libre por persona, cédula, concepto, OC, nota o número de giro).
+    /// </summary>
+    public async Task<GirosCajaPaginaDto> ListarGirosAsync(int cajaId, FiltroGirosCajaDto filtro, int usuarioId, CancellationToken ct = default)
     {
         await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
         var consulta = db.GirosCaja.AsNoTracking().Where(g => g.CajaId == cajaId);
-        if (soloPendientes)
+        if (filtro.SoloPendientes)
             consulta = consulta.Where(g => g.Estado == EstadoGiroCaja.Abierto || g.Estado == EstadoGiroCaja.VueltaPendiente);
+        if (filtro.Estado is { } estado) consulta = consulta.Where(g => g.Estado == estado);
+        if (filtro.ConceptoId is { } conceptoId) consulta = consulta.Where(g => g.ConceptoCajaId == conceptoId);
+        if (filtro.Desde is { } desde) consulta = consulta.Where(g => g.Fecha >= desde);
+        if (filtro.Hasta is { } hasta) consulta = consulta.Where(g => g.Fecha < hasta);
+        foreach (var palabra in Palabras(filtro.Texto))
+        {
+            var numeroGiro = NumeroDeGiro(palabra);
+            consulta = consulta.Where(g =>
+                g.BeneficiarioCaja.Nombre.Contains(palabra) || g.BeneficiarioCaja.Cedula.Contains(palabra) ||
+                g.ConceptoCaja.Nombre.Contains(palabra) || g.Numero == numeroGiro ||
+                (g.Nota != null && g.Nota.ToUpper().Contains(palabra)) ||
+                (g.NotaLegalizacion != null && g.NotaLegalizacion.ToUpper().Contains(palabra)) ||
+                g.OrdenesCompra.Any(o => o.InstanciaDocumento.NumeroReferencia != null && o.InstanciaDocumento.NumeroReferencia.Contains(palabra)));
+        }
+
+        var total = await consulta.CountAsync(ct);
+        var totalEntregado = await consulta.Where(g => g.Estado != EstadoGiroCaja.Anulado).SumAsync(g => (decimal?)g.ValorEntregado, ct) ?? 0;
+        var tamano = Math.Clamp(filtro.TamanoPagina, 1, 1000);
+        var pagina = Math.Max(1, filtro.Pagina);
         var giros = await consulta
             .Include(g => g.BeneficiarioCaja).Include(g => g.ConceptoCaja).Include(g => g.GiradoPorUsuario)
             .Include(g => g.OrdenesCompra).ThenInclude(o => o.InstanciaDocumento)
             .OrderByDescending(g => g.Numero)
-            .Take(soloPendientes ? 1000 : 300)
+            .Skip((pagina - 1) * tamano).Take(tamano)
             .ToListAsync(ct);
+        var ids = giros.Select(g => g.Id).ToList();
+        var adjuntos = await db.AdjuntosGirosCaja.AsNoTracking().Where(a => ids.Contains(a.GiroCajaId))
+            .GroupBy(a => a.GiroCajaId).Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var ahora = Ahora;
-        return giros.Select(g => new GiroCajaResumenDto(g.Id, g.Numero, g.Estado, g.Fecha, g.BeneficiarioCaja.Nombre, g.BeneficiarioCaja.Cedula,
+        var resumen = giros.Select(g => new GiroCajaResumenDto(g.Id, g.Numero, g.Estado, g.Fecha, g.BeneficiarioCaja.Nombre, g.BeneficiarioCaja.Cedula,
             g.ConceptoCaja.Nombre, g.ValorEntregado, g.ValorLegalizado, g.VueltaPendiente, g.GiradoPorUsuario.Nombre,
             HorasPendiente(g, ahora),
-            g.OrdenesCompra.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}").ToList())).ToList();
+            g.OrdenesCompra.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}").ToList(),
+            g.Nota, g.NotaLegalizacion, adjuntos.GetValueOrDefault(g.Id))).ToList();
+        return new GirosCajaPaginaDto(resumen, total, totalEntregado);
     }
 
     public async Task<GiroCajaDto> ObtenerGiroAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default)
@@ -410,67 +454,154 @@ public partial class CajaService(
         var giro = await CargarGiroAsync(cajaId, giroId, ct);
         if (giro.Estado != EstadoGiroCaja.Abierto)
             throw new InvalidOperationException($"El giro #{giro.Numero} ya está legalizado.");
-        if (dto.ValorGastado < 0 || dto.ValorGastado > ValorMaximoMovimiento)
-            throw new InvalidOperationException("El valor gastado no es válido.");
-        var gastado = Math.Round(dto.ValorGastado, 0);
+        var (utilizado, vueltas) = ValidarCuadre(giro.ValorEntregado, dto.ValorGastado, dto.ValorVueltas);
 
         var ahora = Ahora;
-        giro.ValorLegalizado = gastado;
+        giro.ValorLegalizado = utilizado;
         giro.FechaLegalizacion = ahora;
         giro.LegalizadoPorUsuarioId = usuarioId;
         giro.NotaLegalizacion = Nota(dto.Nota);
         giro.UltimoRecordatorio = null;
+        giro.Estado = EstadoGiroCaja.Cerrado;
 
-        if (gastado > giro.ValorEntregado)
+        // Las vueltas entran a la caja en el mismo momento: el giro queda cerrado y cuadrado.
+        if (vueltas > 0)
         {
-            // Gastó de más: se le devuelve la diferencia ya, de la misma caja.
-            var reintegro = gastado - giro.ValorEntregado;
-            Mover(caja, TipoMovimientoCaja.Reintegro, -reintegro, usuarioId, $"Reintegro del giro #{giro.Numero}: gastó {FormatoPesos.Miles(gastado)} de {FormatoPesos.Miles(giro.ValorEntregado)}", giro);
-            giro.Estado = EstadoGiroCaja.Cerrado;
+            giro.ValorVueltasRecibidas += vueltas;
+            Mover(caja, TipoMovimientoCaja.Vuelta, vueltas, usuarioId,
+                $"Vueltas del giro #{giro.Numero} al legalizar: utilizó {FormatoPesos.Miles(utilizado)} de {FormatoPesos.Miles(giro.ValorEntregado)}", giro);
         }
         else
-        {
-            giro.Estado = gastado == giro.ValorEntregado ? EstadoGiroCaja.Cerrado : EstadoGiroCaja.VueltaPendiente;
             caja.Version = Guid.NewGuid();
-        }
 
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
-        if (giro.Estado == EstadoGiroCaja.VueltaPendiente)
-            await AvisarVueltaPendienteAsync(caja, giro.Id, ct);
         return await GiroDtoAsync(cajaId, giro.Id, ct);
     }
 
-    public async Task<GiroCajaDto> SubirSoporteAsync(int cajaId, int giroId, string nombreArchivo, string? contentType, Stream contenido, int usuarioId, CancellationToken ct = default)
+    /// <summary>
+    /// Cuadre restrictivo de la legalización (2026-12-03, pedido del usuario): lo utilizado no pasa de lo
+    /// girado, las vueltas se escriben ahí mismo y utilizado + vueltas tiene que dar exacto lo girado.
+    /// </summary>
+    public static (decimal Utilizado, decimal Vueltas) ValidarCuadre(decimal girado, decimal utilizado, decimal? vueltas)
+    {
+        if (utilizado < 0 || utilizado > ValorMaximoMovimiento || utilizado != Math.Round(utilizado, 0))
+            throw new InvalidOperationException("El valor utilizado no es válido (en pesos, sin centavos).");
+        if (utilizado > girado)
+            throw new InvalidOperationException(
+                $"Lo utilizado ({FormatoPesos.Miles(utilizado)}) no puede ser mayor que lo girado ({FormatoPesos.Miles(girado)}).");
+        if (vueltas is not { } v)
+            throw new InvalidOperationException("Escribe las vueltas que entrega la persona (0 si utilizó todo).");
+        if (v < 0 || v != Math.Round(v, 0))
+            throw new InvalidOperationException("Las vueltas no son válidas (en pesos, sin centavos).");
+        var suma = utilizado + v;
+        if (suma != girado)
+        {
+            var diferencia = girado - suma;
+            throw new InvalidOperationException(
+                $"No cuadra: utilizado {FormatoPesos.Miles(utilizado)} + vueltas {FormatoPesos.Miles(v)} = {FormatoPesos.Miles(suma)}, " +
+                $"y se giraron {FormatoPesos.Miles(girado)}. " +
+                (diferencia > 0 ? $"Faltan {FormatoPesos.Miles(diferencia)}." : $"Sobran {FormatoPesos.Miles(-diferencia)}."));
+        }
+        return (utilizado, v);
+    }
+
+    /// <summary>Un solo archivo (versión anterior de la pantalla): queda como un adjunto más del giro.</summary>
+    public Task<GiroCajaDto> SubirSoporteAsync(int cajaId, int giroId, string nombreArchivo, string? contentType, Stream contenido, int usuarioId, CancellationToken ct = default) =>
+        AgregarAdjuntosAsync(cajaId, giroId, EtapaAdjuntoGiroCaja.Soporte, [new ArchivoGiroCajaDto(nombreArchivo, contentType, contenido)], usuarioId, ct);
+
+    /// <summary>Versión anterior de la pantalla: abre el primer adjunto del giro.</summary>
+    public async Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirSoporteAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default)
+    {
+        await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
+        var primero = await db.AdjuntosGirosCaja.AsNoTracking().Where(a => a.GiroCajaId == giroId && a.GiroCaja.CajaId == cajaId)
+            .OrderBy(a => a.Id).FirstOrDefaultAsync(ct)
+            ?? throw new KeyNotFoundException("Este giro no tiene soporte.");
+        return (await almacenamiento.AbrirAsync(primero.RutaArchivo, ct), primero.NombreArchivo, primero.ContentType);
+    }
+
+    /// <summary>
+    /// Varias fotos y/o archivos a la vez (2026-12-03). Se valida TODO antes de guardar el primero: si uno
+    /// no sirve no queda ninguno a medias.
+    /// </summary>
+    public async Task<GiroCajaDto> AgregarAdjuntosAsync(int cajaId, int giroId, EtapaAdjuntoGiroCaja etapa, IReadOnlyList<ArchivoGiroCajaDto> archivos, int usuarioId, CancellationToken ct = default)
     {
         await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
         var giro = await CargarGiroAsync(cajaId, giroId, ct);
         if (giro.Estado == EstadoGiroCaja.Anulado)
             throw new InvalidOperationException("El giro está anulado.");
-        var tipo = (contentType ?? "").ToLowerInvariant();
-        if (!(tipo.StartsWith("image/") || tipo == "application/pdf"))
-            throw new InvalidOperationException("El soporte debe ser una foto o un PDF.");
+        if (!Enum.IsDefined(etapa))
+            throw new InvalidOperationException("Tipo de soporte no válido.");
+        if (etapa == EtapaAdjuntoGiroCaja.Legalizacion && giro.ValorLegalizado is null)
+            throw new InvalidOperationException($"El giro #{giro.Numero} todavía no está legalizado.");
+        if (archivos.Count == 0)
+            throw new InvalidOperationException("Elige al menos un archivo.");
+        if (archivos.Count > MaximoArchivosPorCarga)
+            throw new InvalidOperationException($"Se pueden subir hasta {MaximoArchivosPorCarga} archivos a la vez.");
 
-        using var memoria = new MemoryStream();
-        await contenido.CopyToAsync(memoria, ct);
-        if (memoria.Length == 0) throw new InvalidOperationException("El archivo está vacío.");
-        if (memoria.Length > TamanoMaximoSoporte) throw new InvalidOperationException("El archivo pesa más de 15 MB.");
-        memoria.Position = 0;
-        var nombre = Path.GetFileName(string.IsNullOrWhiteSpace(nombreArchivo) ? "soporte" : nombreArchivo);
-        giro.SoporteRutaArchivo = await almacenamiento.GuardarAsync($"caja-{cajaId}-giro-{giro.Numero}-{nombre}", memoria, ct);
-        giro.SoporteNombreArchivo = Recortar(nombre, 300);
-        giro.SoporteContentType = tipo;
-        await GuardarAsync(ct);
+        var listos = new List<(string Nombre, string Tipo, MemoryStream Contenido)>();
+        try
+        {
+            foreach (var archivo in archivos)
+            {
+                var nombre = Path.GetFileName(string.IsNullOrWhiteSpace(archivo.NombreArchivo) ? "soporte" : archivo.NombreArchivo);
+                var tipo = (archivo.ContentType ?? "").ToLowerInvariant();
+                if (!(tipo.StartsWith("image/") || TiposArchivoPermitidos.Contains(tipo)))
+                    throw new InvalidOperationException($"\"{nombre}\": solo se aceptan fotos, PDF, Word o Excel.");
+                var memoria = new MemoryStream();
+                listos.Add((nombre, tipo, memoria));
+                await archivo.Contenido.CopyToAsync(memoria, ct);
+                if (memoria.Length == 0) throw new InvalidOperationException($"\"{nombre}\" está vacío.");
+                if (memoria.Length > TamanoMaximoSoporte) throw new InvalidOperationException($"\"{nombre}\" pesa más de 15 MB.");
+                memoria.Position = 0;
+            }
+
+            var ahora = Ahora;
+            foreach (var (nombre, tipo, contenido) in listos)
+            {
+                var ruta = await almacenamiento.GuardarAsync($"caja-{cajaId}-giro-{giro.Numero}-{nombre}", contenido, ct);
+                db.AdjuntosGirosCaja.Add(new AdjuntoGiroCaja
+                {
+                    GiroCajaId = giro.Id,
+                    Etapa = etapa,
+                    NombreArchivo = Recortar(nombre, 300),
+                    RutaArchivo = ruta,
+                    ContentType = Recortar(tipo, 150),
+                    TamanoBytes = contenido.Length,
+                    Fecha = ahora,
+                    SubidoPorUsuarioId = usuarioId
+                });
+            }
+            await GuardarAsync(ct);
+        }
+        finally
+        {
+            foreach (var (_, _, contenido) in listos) contenido.Dispose();
+        }
         return await GiroDtoAsync(cajaId, giro.Id, ct);
     }
 
-    public async Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirSoporteAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default)
+    public async Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default)
     {
         await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: false, ct);
-        var giro = await CargarGiroAsync(cajaId, giroId, ct);
-        if (giro.SoporteRutaArchivo is null)
-            throw new KeyNotFoundException("Este giro no tiene soporte.");
-        return (await almacenamiento.AbrirAsync(giro.SoporteRutaArchivo, ct), giro.SoporteNombreArchivo ?? "soporte", giro.SoporteContentType ?? "application/octet-stream");
+        var adjunto = await db.AdjuntosGirosCaja.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == adjuntoId && a.GiroCajaId == giroId && a.GiroCaja.CajaId == cajaId, ct)
+            ?? throw new KeyNotFoundException("No se encontró el archivo.");
+        return (await almacenamiento.AbrirAsync(adjunto.RutaArchivo, ct), adjunto.NombreArchivo, adjunto.ContentType);
+    }
+
+    /// <summary>Quitar un archivo subido por error: solo el administrador de la caja.</summary>
+    public async Task<GiroCajaDto> EliminarAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default)
+    {
+        await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
+        var adjunto = await db.AdjuntosGirosCaja.Include(a => a.GiroCaja)
+            .FirstOrDefaultAsync(a => a.Id == adjuntoId && a.GiroCajaId == giroId && a.GiroCaja.CajaId == cajaId, ct)
+            ?? throw new KeyNotFoundException("No se encontró el archivo.");
+        if (adjunto.GiroCaja.Estado == EstadoGiroCaja.Anulado)
+            throw new InvalidOperationException("El giro está anulado.");
+        db.AdjuntosGirosCaja.Remove(adjunto);
+        await GuardarAsync(ct);
+        return await GiroDtoAsync(cajaId, giroId, ct);
     }
 
     public async Task<GiroCajaDto> RecibirVueltaAsync(int cajaId, int giroId, RecibirVueltaDto dto, int usuarioId, CancellationToken ct = default)
@@ -774,14 +905,17 @@ public partial class CajaService(
             ?? throw new KeyNotFoundException("No se encontró el giro.");
         var movimientos = await ProyectarMovimientos(db.MovimientosCaja.AsNoTracking().Where(m => m.GiroCajaId == giroId).OrderBy(m => m.Fecha).ThenBy(m => m.Id))
             .ToListAsync(ct);
+        var adjuntos = await db.AdjuntosGirosCaja.AsNoTracking().Where(a => a.GiroCajaId == giroId).OrderBy(a => a.Id)
+            .Select(a => new AdjuntoGiroCajaDto(a.Id, a.Etapa, a.NombreArchivo, a.ContentType, a.TamanoBytes, a.Fecha, a.SubidoPorUsuario.Nombre))
+            .ToListAsync(ct);
         return new GiroCajaDto(g.Id, g.CajaId, g.Caja.Empresa, g.Numero, g.Estado, g.Fecha, MapearBeneficiario(g.BeneficiarioCaja),
             new ConceptoCajaDto(g.ConceptoCaja.Id, g.ConceptoCaja.Nombre, g.ConceptoCaja.Activo, g.ConceptoCaja.EsPagoOrdenCompra),
             g.ValorEntregado, g.Nota, g.GiradoPorUsuario.Nombre, g.ValorLegalizado, g.FechaLegalizacion, g.LegalizadoPorUsuario?.Nombre,
-            g.NotaLegalizacion, g.ValorVueltasRecibidas, g.VueltaPendiente, g.SoporteRutaArchivo is not null, g.SoporteNombreArchivo,
+            g.NotaLegalizacion, g.ValorVueltasRecibidas, g.VueltaPendiente, adjuntos.Count > 0, adjuntos.FirstOrDefault()?.NombreArchivo,
             g.FechaAnulacion, g.AnuladoPorUsuario?.Nombre, g.MotivoAnulacion,
             g.OrdenesCompra.Select(o => new OrdenCompraGiroDto(o.InstanciaDocumentoId, o.InstanciaDocumento.NumeroReferencia,
                 o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre)).ToList(),
-            movimientos);
+            movimientos, adjuntos);
     }
 
     private static BeneficiarioCajaDto MapearBeneficiario(BeneficiarioCaja b) =>
@@ -809,6 +943,13 @@ public partial class CajaService(
         if (limpio.Length > largo) throw new InvalidOperationException($"{etiqueta} no puede pasar de {largo} caracteres.");
         return limpio;
     }
+
+    private static string[] Palabras(string? texto) =>
+        (texto ?? "").Trim().ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>"#12" o "12" → 12, para encontrar el giro por su número; -1 si la palabra no es un número.</summary>
+    private static int NumeroDeGiro(string palabra) =>
+        int.TryParse(palabra.TrimStart('#'), out var n) ? n : -1;
 
     private static string? Nota(string? texto) => string.IsNullOrWhiteSpace(texto) ? null : Recortar(texto.Trim(), 500);
 

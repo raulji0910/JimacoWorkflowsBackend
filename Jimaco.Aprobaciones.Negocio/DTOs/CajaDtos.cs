@@ -56,7 +56,17 @@ public record CrearGiroCajaDto(
     // OC de contado hasta $300.000 que se pagan con este giro (pueden ser varias). Vacío = vale normal.
     IReadOnlyList<int>? OrdenesCompraIds);
 
-public record LegalizarGiroCajaDto(decimal ValorGastado, string? Nota);
+/// <summary>
+/// Legalización cuadrada (2026-12-03): lo utilizado no puede pasar de lo girado y en el mismo paso se
+/// registran las vueltas que entrega la persona. Utilizado + vueltas tiene que dar exacto lo girado.
+/// </summary>
+public record LegalizarGiroCajaDto(decimal ValorGastado, string? Nota, decimal? ValorVueltas = null);
+
+/// <summary>Archivo recibido para adjuntar a un giro (el controlador abre el stream).</summary>
+public record ArchivoGiroCajaDto(string NombreArchivo, string? ContentType, Stream Contenido);
+
+public record AdjuntoGiroCajaDto(int Id, EtapaAdjuntoGiroCaja Etapa, string NombreArchivo, string ContentType, long TamanoBytes,
+    DateTime Fecha, string SubidoPor);
 
 public record RecibirVueltaDto(decimal Valor, string? Nota);
 
@@ -99,7 +109,24 @@ public record GiroCajaResumenDto(
     string GiradoPor,
     // Horas desde el giro (abierto) o desde la legalización (vuelta pendiente) — para resaltar los atrasados.
     double HorasPendiente,
-    IReadOnlyList<string> OrdenesCompra);
+    IReadOnlyList<string> OrdenesCompra,
+    // Detalle para las tablas (2026-12-03): notas y cuántos archivos tiene.
+    string? Nota = null,
+    string? NotaLegalizacion = null,
+    int CantidadAdjuntos = 0);
+
+/// <summary>Filtros de las pestañas Pendientes y Giros (2026-12-03: las mismas búsquedas que el historial).</summary>
+public record FiltroGirosCajaDto(
+    bool SoloPendientes = false,
+    EstadoGiroCaja? Estado = null,
+    int? ConceptoId = null,
+    DateTime? Desde = null,
+    DateTime? Hasta = null,
+    string? Texto = null,
+    int Pagina = 1,
+    int TamanoPagina = 50);
+
+public record GirosCajaPaginaDto(IReadOnlyList<GiroCajaResumenDto> Giros, int Total, decimal TotalEntregado);
 
 public record GiroCajaDto(
     int Id,
@@ -125,7 +152,8 @@ public record GiroCajaDto(
     string? AnuladoPor,
     string? MotivoAnulacion,
     IReadOnlyList<OrdenCompraGiroDto> OrdenesCompra,
-    IReadOnlyList<MovimientoCajaDto> Movimientos);
+    IReadOnlyList<MovimientoCajaDto> Movimientos,
+    IReadOnlyList<AdjuntoGiroCajaDto> Adjuntos);
 
 public record FiltroHistorialCajaDto(
     DateTime? Desde = null,

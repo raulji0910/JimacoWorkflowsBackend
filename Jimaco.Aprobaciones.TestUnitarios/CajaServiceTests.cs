@@ -26,7 +26,18 @@ public class CajaServiceTests
         public AppDbContext Db { get; } = db;
         public Reloj Reloj { get; } = reloj;
         public Mock<INotificacionService> Avisos { get; } = avisos;
-        public CajaService Servicio => new(Db, Reloj, Avisos.Object, Mock.Of<IAlmacenamientoArchivos>());
+        public Mock<IAlmacenamientoArchivos> Archivos { get; } = CrearAlmacenamiento();
+        public CajaService Servicio => new(Db, Reloj, Avisos.Object, Archivos.Object);
+
+        private static Mock<IAlmacenamientoArchivos> CrearAlmacenamiento()
+        {
+            var mock = new Mock<IAlmacenamientoArchivos>();
+            mock.Setup(a => a.GuardarAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string nombre, Stream _, CancellationToken _) => "cajas/" + nombre);
+            mock.Setup(a => a.AbrirAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new MemoryStream([1, 2, 3]));
+            return mock;
+        }
     }
 
     private static Contexto Crear()
@@ -155,12 +166,70 @@ public class CajaServiceTests
         Assert.Equal(1, caja.GirosAbiertos);
         Assert.Equal(200_000, caja.ValorGirosAbiertos);
 
-        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(170_000, "Facturas"), Girador);
-        Assert.Equal(EstadoGiroCaja.VueltaPendiente, giro.Estado);
-        Assert.Equal(30_000, giro.VueltaPendiente);
-        Assert.Equal(30_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).ValorVueltasPendientes);
+        // Legalización cuadrada (2026-12-03): utilizado + vueltas = girado, en el mismo paso.
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(170_000, "Facturas", 30_000), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(170_000, giro.ValorLegalizado);
+        Assert.Equal(30_000, giro.ValorVueltasRecibidas);
+        Assert.Equal(0, giro.VueltaPendiente);
+        Assert.Contains(giro.Movimientos, m => m.Tipo == TipoMovimientoCaja.Vuelta && m.Valor == 30_000);
 
-        // Puede devolver en partes.
+        caja = await c.Servicio.ObtenerAsync(CajaJimaco, Admin);
+        Assert.Equal(830_000, caja.SaldoActual);
+        Assert.Equal(0, caja.GirosAbiertos);
+        Assert.Equal(0, caja.ValorVueltasPendientes);
+        var historial = await c.Servicio.HistorialAsync(CajaJimaco, new FiltroHistorialCajaDto(), Admin);
+        Assert.Equal(3, historial.Total); // recarga, giro, vuelta
+        Assert.Equal(830_000, historial.Movimientos[0].SaldoDespues);
+    }
+
+    [Theory]
+    [InlineData(120_000, 0, "no puede ser mayor que lo girado")]     // utilizó más de lo girado
+    [InlineData(80_000, null, "Escribe las vueltas")]               // no dijo las vueltas
+    [InlineData(80_000, 10_000, "No cuadra")]                       // faltan 10.000
+    [InlineData(80_000, 30_000, "Sobran 10.000")]                   // sobran 10.000
+    [InlineData(-1, 0, "no es válido")]
+    public async Task Legalizacion_QueNoCuadra_NoDejaLegalizarNiMueveLaCaja(int utilizado, int? vueltas, string mensaje)
+    {
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Girador);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(utilizado, null, vueltas), Girador));
+
+        Assert.Contains(mensaje, ex.Message);
+        giro = await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Girador);
+        Assert.Equal(EstadoGiroCaja.Abierto, giro.Estado);
+        Assert.Null(giro.ValorLegalizado);
+        Assert.Equal(400_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+    }
+
+    [Fact]
+    public async Task Legalizacion_SinVueltas_CierraSinMovimientoDeVuelta()
+    {
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Girador);
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(100_000, null, 0), Girador);
+
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Single(giro.Movimientos); // solo el giro
+        Assert.Equal(400_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        // Ya legalizado: no se legaliza dos veces.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(100_000, null, 0), Girador));
+    }
+
+    [Fact]
+    public async Task GiroConOc_LaVueltaPendienteSeSigueRecibiendoEnPartes()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 170_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 200_000, null, [oc.Id]), Girador);
+        Assert.Equal(30_000, giro.VueltaPendiente);
+
         giro = await c.Servicio.RecibirVueltaAsync(CajaJimaco, giro.Id, new(10_000, null), Girador);
         Assert.Equal(EstadoGiroCaja.VueltaPendiente, giro.Estado);
         await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.RecibirVueltaAsync(CajaJimaco, giro.Id, new(25_000, null), Girador));
@@ -168,23 +237,119 @@ public class CajaServiceTests
 
         Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
         Assert.Equal(830_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
-        var historial = await c.Servicio.HistorialAsync(CajaJimaco, new FiltroHistorialCajaDto(), Admin);
-        Assert.Equal(4, historial.Total); // recarga, giro, 2 vueltas
-        Assert.Equal(830_000, historial.Movimientos[0].SaldoDespues);
     }
 
+    private static ArchivoGiroCajaDto Archivo(string nombre, string tipo = "image/jpeg", int bytes = 10) =>
+        new(nombre, tipo, new MemoryStream(new byte[bytes]));
+
     [Fact]
-    public async Task Legalizacion_GastoDeMas_PagaElReintegroYCierra()
+    public async Task Adjuntos_VariosALaVez_EnElGiroYEnLaLegalizacion()
     {
         var c = Crear();
         await Recargar(c, 500_000);
         var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Girador);
 
-        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(120_000, null), Girador);
+        giro = await c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id, EtapaAdjuntoGiroCaja.Soporte,
+            [Archivo("vale.jpg"), Archivo("cedula.png", "image/png")], Girador);
+        Assert.Equal(2, giro.Adjuntos.Count);
+        Assert.True(giro.TieneSoporte);
 
-        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
-        Assert.Contains(giro.Movimientos, m => m.Tipo == TipoMovimientoCaja.Reintegro && m.Valor == -20_000);
-        Assert.Equal(380_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        // Los de la legalización solo cuando ya está legalizado.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id,
+            EtapaAdjuntoGiroCaja.Legalizacion, [Archivo("factura.pdf", "application/pdf")], Girador));
+        await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(90_000, null, 10_000), Girador);
+        giro = await c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id, EtapaAdjuntoGiroCaja.Legalizacion,
+            [Archivo("factura.pdf", "application/pdf"), Archivo("recibo.jpg"),
+             Archivo("cuenta.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")], Girador);
+
+        Assert.Equal(5, giro.Adjuntos.Count);
+        Assert.Equal(3, giro.Adjuntos.Count(a => a.Etapa == EtapaAdjuntoGiroCaja.Legalizacion));
+        Assert.All(giro.Adjuntos, a => Assert.Equal("Asistente Gerencia", a.SubidoPor));
+
+        var (contenido, nombre, tipo) = await c.Servicio.AbrirAdjuntoAsync(CajaJimaco, giro.Id, giro.Adjuntos[2].Id, Girador);
+        Assert.Equal("factura.pdf", nombre);
+        Assert.Equal("application/pdf", tipo);
+        Assert.Equal(3, contenido.Length);
+
+        // La lista muestra cuántos archivos tiene.
+        var lista = await c.Servicio.ListarGirosAsync(CajaJimaco, new FiltroGirosCajaDto(), Girador);
+        Assert.Equal(5, lista.Giros.Single().CantidadAdjuntos);
+    }
+
+    [Fact]
+    public async Task Adjuntos_SiUnoNoSirve_NoSeGuardaNinguno()
+    {
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Girador);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id,
+            EtapaAdjuntoGiroCaja.Soporte, [Archivo("bien.jpg"), Archivo("virus.exe", "application/x-msdownload")], Girador));
+        Assert.Contains("virus.exe", ex.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id,
+            EtapaAdjuntoGiroCaja.Soporte, [Archivo("vacio.jpg", bytes: 0)], Girador));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id,
+            EtapaAdjuntoGiroCaja.Soporte, Enumerable.Range(1, 11).Select(i => Archivo($"f{i}.jpg")).ToList(), Girador));
+
+        Assert.Empty((await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Girador)).Adjuntos);
+        c.Archivos.Verify(a => a.GuardarAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Adjuntos_SoloElAdministradorLosQuita_YElSoporteViejoSigueAbriendo()
+    {
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, null), Girador);
+        // La pantalla anterior subía un solo archivo por /soporte: queda como un adjunto más.
+        giro = await c.Servicio.SubirSoporteAsync(CajaJimaco, giro.Id, "foto.jpg", "image/jpeg", new MemoryStream([9, 9]), Girador);
+        giro = await c.Servicio.AgregarAdjuntosAsync(CajaJimaco, giro.Id, EtapaAdjuntoGiroCaja.Soporte, [Archivo("otra.jpg")], Girador);
+        Assert.Equal("foto.jpg", (await c.Servicio.AbrirSoporteAsync(CajaJimaco, giro.Id, Girador)).NombreArchivo);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.EliminarAdjuntoAsync(CajaJimaco, giro.Id, giro.Adjuntos[0].Id, Girador));
+        giro = await c.Servicio.EliminarAdjuntoAsync(CajaJimaco, giro.Id, giro.Adjuntos[0].Id, Admin);
+        Assert.Equal("otra.jpg", Assert.Single(giro.Adjuntos).NombreArchivo);
+    }
+
+    [Fact]
+    public async Task Giros_SeBuscanConLosMismosFiltrosQueElHistorial()
+    {
+        var c = Crear();
+        await Recargar(c, 2_000_000);
+        c.Db.ConceptosCaja.Add(new ConceptoCaja { Id = 3, CajaId = CajaJimaco, Nombre = "PAPELERIA" });
+        c.Db.BeneficiariosCaja.Add(new BeneficiarioCaja { Id = 2, Nombre = "ANA MENSAJERA", Cedula = "2020", CreadoPorUsuarioId = Admin });
+        c.Db.SaveChanges();
+        var g1 = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, "Domicilio norte", null), Girador);
+        var g2 = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(2, 3, 50_000, null, null), Girador);
+        c.Reloj.Ahora = c.Reloj.Ahora.AddDays(2);
+        var g3 = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(2, 1, 30_000, null, null), Girador);
+        await c.Servicio.LegalizarGiroAsync(CajaJimaco, g3.Id, new(30_000, "Taxi aeropuerto", 0), Girador);
+
+        async Task<int[]> Numeros(FiltroGirosCajaDto f) =>
+            (await c.Servicio.ListarGirosAsync(CajaJimaco, f, Girador)).Giros.Select(g => g.Numero).ToArray();
+
+        Assert.Equal(new[] { 3, 2, 1 }, await Numeros(new()));
+        Assert.Equal(new[] { 2, 1 }, await Numeros(new(SoloPendientes: true)));
+        Assert.Equal(new[] { 3, 2 }, await Numeros(new(Texto: "ana")));               // persona
+        Assert.Equal(new[] { 2 }, await Numeros(new(Texto: "2020 papeleria")));      // cédula + concepto
+        Assert.Equal(new[] { 1 }, await Numeros(new(Texto: "norte")));               // nota del giro
+        Assert.Equal(new[] { 3 }, await Numeros(new(Texto: "aeropuerto")));          // nota de la legalización
+        Assert.Equal(new[] { 2 }, await Numeros(new(Texto: "#2")));                  // número de giro
+        Assert.Equal(new[] { 2 }, await Numeros(new(ConceptoId: 3)));
+        Assert.Equal(new[] { 3 }, await Numeros(new(Estado: EstadoGiroCaja.Cerrado)));
+        Assert.Equal(new[] { 3 }, await Numeros(new(Desde: c.Reloj.Ahora.UtcDateTime.AddHours(-1))));
+        Assert.Equal(new[] { 2, 1 }, await Numeros(new(Hasta: c.Reloj.Ahora.UtcDateTime.AddHours(-1))));
+
+        var pagina = await c.Servicio.ListarGirosAsync(CajaJimaco, new(TamanoPagina: 2, Pagina: 2), Girador);
+        Assert.Equal(3, pagina.Total);
+        Assert.Equal(180_000, pagina.TotalEntregado);
+        Assert.Equal(1, pagina.Giros.Single().Numero);
+
+        // El historial también encuentra por concepto y por número de giro.
+        var historial = await c.Servicio.HistorialAsync(CajaJimaco, new FiltroHistorialCajaDto(Texto: "papeleria"), Girador);
+        Assert.Equal(2, Assert.Single(historial.Movimientos).GiroNumero);
+        historial = await c.Servicio.HistorialAsync(CajaJimaco, new FiltroHistorialCajaDto(Texto: "#1"), Girador);
+        Assert.Equal(1, Assert.Single(historial.Movimientos).GiroNumero);
     }
 
     [Fact]
@@ -517,7 +682,7 @@ public class CajaServiceTests
         var giro = new GiroCajaDto(1, 1, Empresa.Jimaco, 7, EstadoGiroCaja.VueltaPendiente, new DateTime(2026, 11, 27, 15, 0, 0),
             new BeneficiarioCajaDto(1, "PEDRO LOGISTICA", "1010", null, null, true, true), new ConceptoCajaDto(1, "PAGO OC", true),
             500_000, "Pago proveedor", "Asistente", 450_000, DateTime.UtcNow, "Asistente", null, 0, 50_000, false, null, null, null, null,
-            [new OrdenCompraGiroDto(10, "20101", "FERRETERIA X", 450_000, "Entrega Asistente Gerencia")], []);
+            [new OrdenCompraGiroDto(10, "20101", "FERRETERIA X", 450_000, "Entrega Asistente Gerencia")], [], []);
 
         var pdf = GiroCajaPdfGenerador.Generar(giro);
 

@@ -207,7 +207,10 @@ public class GiroCaja
     /// <summary>Vueltas recibidas hasta ahora (pueden llegar en partes).</summary>
     public decimal ValorVueltasRecibidas { get; set; }
 
-    /// <summary>Foto opcional del soporte (factura/recibo) subida al legalizar.</summary>
+    /// <summary>
+    /// Soporte único de la primera versión (hasta 2026-12-03). Ya no se usa: la migración
+    /// CajasAdjuntosYLegalizacionCuadrada los copió a <see cref="Adjuntos"/>, que admite varios.
+    /// </summary>
     [MaxLength(300)]
     public string? SoporteNombreArchivo { get; set; }
     [MaxLength(500)]
@@ -226,11 +229,48 @@ public class GiroCaja
 
     public ICollection<GiroCajaOrdenCompra> OrdenesCompra { get; set; } = [];
     public ICollection<MovimientoCaja> Movimientos { get; set; } = [];
+    public ICollection<AdjuntoGiroCaja> Adjuntos { get; set; } = [];
 
     /// <summary>Vuelta que falta por entregar (0 si no hay).</summary>
     public decimal VueltaPendiente => Estado == EstadoGiroCaja.VueltaPendiente
         ? Math.Max(0, ValorEntregado - (ValorLegalizado ?? 0) - ValorVueltasRecibidas)
         : 0;
+}
+
+public enum EtapaAdjuntoGiroCaja
+{
+    /// <summary>Soporte del giro (se puede subir en cualquier momento mientras no esté anulado).</summary>
+    Soporte = 1,
+    /// <summary>Subido junto con la legalización (facturas y recibos de lo utilizado).</summary>
+    Legalizacion = 2
+}
+
+/// <summary>
+/// Foto o archivo de un giro (2026-12-03, pedido del usuario: "poder adjuntar varias fotos y/o archivos a
+/// los soportes y legalizaciones"). Antes había un solo soporte por giro.
+/// </summary>
+public class AdjuntoGiroCaja
+{
+    public int Id { get; set; }
+    public int GiroCajaId { get; set; }
+    public GiroCaja GiroCaja { get; set; } = null!;
+
+    public EtapaAdjuntoGiroCaja Etapa { get; set; }
+
+    [MaxLength(300)]
+    public required string NombreArchivo { get; set; }
+
+    [MaxLength(500)]
+    public required string RutaArchivo { get; set; }
+
+    [MaxLength(150)]
+    public required string ContentType { get; set; }
+
+    public long TamanoBytes { get; set; }
+
+    public DateTime Fecha { get; set; }
+    public int SubidoPorUsuarioId { get; set; }
+    public Usuario SubidoPorUsuario { get; set; } = null!;
 }
 
 /// <summary>OC de contado (hasta $300.000) pagada con un giro. <see cref="Valor"/> = valor de la OC al girar.</summary>

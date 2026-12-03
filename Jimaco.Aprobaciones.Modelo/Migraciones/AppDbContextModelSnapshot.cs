@@ -65,6 +65,53 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.ToTable("Adjuntos");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.AdjuntoGiroCaja", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("Etapa")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("GiroCajaId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NombreArchivo")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("RutaArchivo")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("SubidoPorUsuarioId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("TamanoBytes")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GiroCajaId");
+
+                    b.HasIndex("SubidoPorUsuarioId");
+
+                    b.ToTable("AdjuntosGirosCaja");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.AnticipoPagoProveedor", b =>
                 {
                     b.Property<int>("Id")
@@ -3497,6 +3544,25 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Navigation("SubidoPorUsuario");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.AdjuntoGiroCaja", b =>
+                {
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.GiroCaja", "GiroCaja")
+                        .WithMany("Adjuntos")
+                        .HasForeignKey("GiroCajaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.Usuario", "SubidoPorUsuario")
+                        .WithMany()
+                        .HasForeignKey("SubidoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("GiroCaja");
+
+                    b.Navigation("SubidoPorUsuario");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.AnticipoPagoProveedor", b =>
                 {
                     b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.InstanciaDocumento", "InstanciaDocumento")
@@ -4044,6 +4110,8 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.GiroCaja", b =>
                 {
+                    b.Navigation("Adjuntos");
+
                     b.Navigation("Movimientos");
 
                     b.Navigation("OrdenesCompra");
