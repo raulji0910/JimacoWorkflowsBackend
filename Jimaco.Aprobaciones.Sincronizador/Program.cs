@@ -706,7 +706,8 @@ async Task<List<DocumentoVinculadoInputDto>> ObtenerDocumentosVinculadosAsync(st
     var resultado = new List<DocumentoVinculadoInputDto>();
     if (string.IsNullOrWhiteSpace(numDocumentoExterno)) return resultado;
 
-    foreach (var parte in numDocumentoExterno.Split('-', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+    // 2026-12-03 (OC 20339, "15945 16796"): también acepta números separados por espacio — ver DocumentoExternoWO.
+    foreach (var parte in Jimaco.Aprobaciones.Negocio.Utilidades.DocumentoExternoWO.Partes(numDocumentoExterno))
     {
         if (!decimal.TryParse(parte, System.Globalization.CultureInfo.InvariantCulture, out var numero))
         {
