@@ -73,7 +73,7 @@ public static class GiroCajaPdfGenerador
                     }
                     if (g.ValorLegalizado is { } gastado)
                     {
-                        Celda(t, "Gastado");
+                        Celda(t, "Utilizado");
                         Valor(t, Pesos(gastado));
                         Celda(t, g.VueltaPendiente > 0 ? "Vuelta pendiente" : "Vueltas recibidas");
                         Valor(t, Pesos(g.VueltaPendiente > 0 ? g.VueltaPendiente : g.ValorVueltasRecibidas));

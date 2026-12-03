@@ -124,8 +124,8 @@ public class CajasController(ICajaService cajaService) : ControllerBase
 
     /// <summary>Varias fotos y/o archivos a la vez (2026-12-03): soportes del giro o de su legalización.</summary>
     [HttpPost("{cajaId:int}/giros/{giroId:int}/adjuntos")]
-    [RequestSizeLimit(160_000_000)]
-    [RequestFormLimits(MultipartBodyLengthLimit = 160_000_000)]
+    [RequestSizeLimit(60_000_000)] // igual que client_max_body_size del nginx del frontend
+    [RequestFormLimits(MultipartBodyLengthLimit = 60_000_000)]
     public async Task<ActionResult<GiroCajaDto>> SubirAdjuntos(int cajaId, int giroId, [FromForm] List<IFormFile> archivos,
         [FromForm] EtapaAdjuntoGiroCaja etapa, CancellationToken ct)
     {
