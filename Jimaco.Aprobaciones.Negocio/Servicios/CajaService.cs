@@ -694,11 +694,9 @@ public partial class CajaService(
         var motivo = Motivo(dto);
         if (giro.Estado == EstadoGiroCaja.Anulado)
             throw new InvalidOperationException("El giro ya está anulado.");
-        // Se puede anular mientras la plata sigue "toda afuera": sin vueltas ni reintegros registrados.
-        if (giro.Movimientos.Any(m => !m.Anulado && m.Tipo != TipoMovimientoCaja.Giro))
-            throw new InvalidOperationException("El giro ya tiene vueltas o reintegros registrados: no se puede anular.");
-        if (giro.Estado == EstadoGiroCaja.Cerrado && giro.OrdenesCompra.Count == 0)
-            throw new InvalidOperationException("El giro ya está cerrado: no se puede anular.");
+        // 2026-12-03 (pedido del usuario): también se anula un giro ya legalizado o con vueltas, para
+        // corregir valores mal ingresados. Se reversan todos sus movimientos (giro y vueltas) y queda el
+        // rastro en el historial; editar valores no se permite. El candado de la OC aprobada se mantiene.
         // Ya se aprobó si salió del paso del rol que gira la caja (o terminó el flujo).
         var pasosDeGiro = await db.PasosFlujo.AsNoTracking().Where(ReglaGiroCaja.PasoDeGiro(caja.Empresa)).Select(p => p.Id).ToListAsync(ct);
         var ocAvanzada = giro.OrdenesCompra.FirstOrDefault(o =>

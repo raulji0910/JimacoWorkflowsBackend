@@ -376,6 +376,43 @@ public class CajaServiceTests
         Assert.Equal("Pago de OC 20321", giro.NotaLegalizacion);
     }
 
+    [Fact]
+    public async Task AnularGiroLegalizadoConVueltas_ReversaTodoYDejaElSaldoComoAntes()
+    {
+        // 2026-12-03: el giro #12 de Jimaco se legalizó con valores mal; el administrador lo anula para registrarlo bien.
+        var c = Crear();
+        await Recargar(c, 500_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 100_000, null, []), Girador);
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(70_000, null, 30_000), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(430_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+
+        // Solo el administrador, y con motivo.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("valor mal"), Girador));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new(" "), Admin));
+
+        giro = await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("Valor utilizado mal ingresado"), Admin);
+        Assert.Equal(EstadoGiroCaja.Anulado, giro.Estado);
+        Assert.All(giro.Movimientos, m => Assert.True(m.Anulado));
+        Assert.Equal(500_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+    }
+
+    [Fact]
+    public async Task AnularGiroDeOcCerrado_SeLiberaLaOc()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 164_393);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 164_393, null, [oc.Id]), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Empty(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
+
+        await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new("Valor mal ingresado"), Admin);
+        Assert.Single(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
+        Assert.Equal(1_000_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        // (OC ya aprobada → no se anula: GiroConOcYaAprobada_NoSePuedeAnular.)
+    }
+
     private static ArchivoGiroCajaDto Archivo(string nombre, string tipo = "image/jpeg", int bytes = 10) =>
         new(nombre, tipo, new MemoryStream(new byte[bytes]));
 
