@@ -507,7 +507,24 @@ public partial class CajaService(
         decimal Pagado(GiroCajaOrdenCompra o) => pagos.First(p => p.InstanciaDocumentoId == o.InstanciaDocumentoId).ValorPagado;
         foreach (var o in ordenes)
             ValidarValor(Pagado(o), $"Lo pagado por la OC {o.InstanciaDocumento.NumeroReferencia}");
+        // Otros gastos (no son de las OC): concepto activo de esta caja (no el de pago de OC) y valor en pesos.
+        var otros = dto.OtrosGastos ?? [];
+        if (otros.Count > 20)
+            throw new InvalidOperationException("Son demasiados gastos adicionales en un solo giro.");
+        var idsConceptos = otros.Select(o => o.ConceptoCajaId).Distinct().ToList();
+        var conceptos = idsConceptos.Count == 0 ? [] : await db.ConceptosCaja.AsNoTracking()
+            .Where(c => idsConceptos.Contains(c.Id) && c.CajaId == caja.Id).ToListAsync(ct);
+        foreach (var gasto in otros)
+        {
+            var concepto = conceptos.FirstOrDefault(c => c.Id == gasto.ConceptoCajaId)
+                ?? throw new InvalidOperationException("Elige el concepto de cada gasto adicional.");
+            if (!concepto.Activo || concepto.EsPagoOrdenCompra)
+                throw new InvalidOperationException($"El concepto \"{concepto.Nombre}\" no se puede usar para un gasto adicional.");
+            ValidarValor(gasto.Valor, $"El gasto de {concepto.Nombre}");
+        }
         var nota = Nota(dto.Nota);
+        if (otros.Count > 0 && nota is null)
+            throw new InvalidOperationException("Hay gastos que no son de las OC: escribe en la nota en qué se usó esa plata.");
         // Las OC de WO traen centavos (p. ej. 186.999,19): lo pagado va en pesos y solo es diferencia si cambia el peso.
         var conDiferencia = ordenes.Where(o => Pagado(o) != Pesos(o.Valor)).ToList();
         if (conDiferencia.Count > 0 && nota is null)
@@ -515,7 +532,7 @@ public partial class CajaService(
                 $"Lo pagado por {string.Join(", ", conDiferencia.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"))} " +
                 "no es el valor de la OC: escribe en la nota el motivo de la diferencia.");
 
-        var utilizado = ordenes.Sum(Pagado);
+        var utilizado = ordenes.Sum(Pagado) + otros.Sum(o => o.Valor);
         var nuevas = dto.ValorVueltas ?? throw new InvalidOperationException("Escribe las vueltas que entrega ahora (0 si ya no hay más).");
         if (nuevas < 0 || nuevas != Math.Round(nuevas, 0))
             throw new InvalidOperationException("Las vueltas no son válidas (en pesos, sin centavos).");
@@ -523,6 +540,8 @@ public partial class CajaService(
 
         foreach (var o in ordenes)
             o.ValorPagado = Pagado(o) == o.Valor ? null : Pagado(o);
+        foreach (var gasto in otros)
+            db.GastosAdicionalesGirosCaja.Add(new GastoAdicionalGiroCaja { GiroCajaId = giro.Id, ConceptoCajaId = gasto.ConceptoCajaId, Valor = gasto.Valor });
         var ocs = "Pago de " + string.Join(", ", ordenes.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"));
         giro.ValorLegalizado = utilizado;
         giro.FechaLegalizacion = Ahora;
@@ -998,6 +1017,8 @@ public partial class CajaService(
             .Include(x => x.OrdenesCompra).ThenInclude(o => o.InstanciaDocumento).ThenInclude(i => i.PasoActual)
             .FirstOrDefaultAsync(x => x.Id == giroId && x.CajaId == cajaId, ct)
             ?? throw new KeyNotFoundException("No se encontró el giro.");
+        var otrosGastos = await db.GastosAdicionalesGirosCaja.AsNoTracking().Where(x => x.GiroCajaId == giroId).OrderBy(x => x.Id)
+            .Select(x => new OtroGastoGiroResumenDto(x.ConceptoCajaId, x.ConceptoCaja.Nombre, x.Valor)).ToListAsync(ct);
         var movimientos = await ProyectarMovimientos(db.MovimientosCaja.AsNoTracking().Where(m => m.GiroCajaId == giroId).OrderBy(m => m.Fecha).ThenBy(m => m.Id))
             .ToListAsync(ct);
         var adjuntos = await db.AdjuntosGirosCaja.AsNoTracking().Where(a => a.GiroCajaId == giroId).OrderBy(a => a.Id)
@@ -1010,7 +1031,7 @@ public partial class CajaService(
             g.FechaAnulacion, g.AnuladoPorUsuario?.Nombre, g.MotivoAnulacion,
             g.OrdenesCompra.Select(o => new OrdenCompraGiroDto(o.InstanciaDocumentoId, o.InstanciaDocumento.NumeroReferencia,
                 o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre, o.ValorPagado ?? o.Valor)).ToList(),
-            movimientos, adjuntos, usuarioId is int u && g.Estado != EstadoGiroCaja.Anulado && await PuedeAnularAsync(g, u, ct));
+            movimientos, adjuntos, usuarioId is int u && g.Estado != EstadoGiroCaja.Anulado && await PuedeAnularAsync(g, u, ct), otrosGastos);
     }
 
     private async Task<bool> PuedeAnularAsync(GiroCaja giro, int usuarioId, CancellationToken ct)

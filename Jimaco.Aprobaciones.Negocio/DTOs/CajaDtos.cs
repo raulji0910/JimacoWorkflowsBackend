@@ -68,7 +68,12 @@ public record CrearGiroCajaDto(
 /// <paramref name="ValorVueltas"/> son las vueltas que entrega ahora, además de las ya recibidas.
 /// </summary>
 public record LegalizarGiroCajaDto(decimal ValorGastado, string? Nota, decimal? ValorVueltas = null,
-    IReadOnlyList<PagoOrdenCompraGiroDto>? PagosOc = null);
+    IReadOnlyList<PagoOrdenCompraGiroDto>? PagosOc = null, IReadOnlyList<OtroGastoGiroDto>? OtrosGastos = null);
+
+/// <summary>Plata del giro de OC usada en otra cosa: concepto de la caja + valor.</summary>
+public record OtroGastoGiroDto(int ConceptoCajaId, decimal Valor);
+
+public record OtroGastoGiroResumenDto(int ConceptoCajaId, string Concepto, decimal Valor);
 
 public record PagoOrdenCompraGiroDto(int InstanciaDocumentoId, decimal ValorPagado);
 
@@ -167,7 +172,8 @@ public record GiroCajaDto(
     IReadOnlyList<MovimientoCajaDto> Movimientos,
     IReadOnlyList<AdjuntoGiroCajaDto> Adjuntos,
     // Si quien consulta puede anular/corregir este giro (administrador, o quien lo giró dentro del plazo).
-    bool PuedeAnular = false);
+    bool PuedeAnular = false,
+    IReadOnlyList<OtroGastoGiroResumenDto>? OtrosGastos = null);
 
 public record FiltroHistorialCajaDto(
     DateTime? Desde = null,

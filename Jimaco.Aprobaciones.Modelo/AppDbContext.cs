@@ -81,6 +81,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<GiroCaja> GirosCaja => Set<GiroCaja>();
     public DbSet<GiroCajaOrdenCompra> GirosCajaOrdenesCompra => Set<GiroCajaOrdenCompra>();
     public DbSet<AdjuntoGiroCaja> AdjuntosGirosCaja => Set<AdjuntoGiroCaja>();
+    public DbSet<GastoAdicionalGiroCaja> GastosAdicionalesGirosCaja => Set<GastoAdicionalGiroCaja>();
 
     /// <summary>Id fijo del rol sembrado en la migración inicial — útil para lógica de arranque (ver SeedAdminAsync en Program.cs).</summary>
     public const int RolAdminId = 1;
@@ -676,6 +677,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(a => a.Fecha).HasConversion(ConversorFechaUtc);
             e.HasOne(a => a.GiroCaja).WithMany(g => g.Adjuntos).HasForeignKey(a => a.GiroCajaId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(a => a.SubidoPorUsuario).WithMany().HasForeignKey(a => a.SubidoPorUsuarioId).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<GastoAdicionalGiroCaja>(e =>
+        {
+            e.HasIndex(x => x.GiroCajaId);
+            e.Property(x => x.Valor).HasPrecision(18, 2);
+            e.HasOne(x => x.GiroCaja).WithMany(g => g.OtrosGastos).HasForeignKey(x => x.GiroCajaId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.ConceptoCaja).WithMany().HasForeignKey(x => x.ConceptoCajaId).OnDelete(DeleteBehavior.NoAction);
         });
     }
 }

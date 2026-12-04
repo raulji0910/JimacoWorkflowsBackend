@@ -66,6 +66,11 @@ public static class GiroCajaPdfGenerador
                         t.Cell().ColumnSpan(3).PaddingVertical(2).Text(string.Join(", ",
                             g.OrdenesCompra.Select(o => $"OC {o.NumeroReferencia} {o.Proveedor} ({Pesos(o.Valor)}" + (CajaService.Pesos(o.ValorPagado) != CajaService.Pesos(o.Valor) ? $", pagado {Pesos(o.ValorPagado)}" : "") + ")")));
                     }
+                    if (g.OtrosGastos is { Count: > 0 } otros)
+                    {
+                        Celda(t, "Otros gastos");
+                        t.Cell().ColumnSpan(3).PaddingVertical(2).Text(string.Join(", ", otros.Select(o => $"{o.Concepto} ({Pesos(o.Valor)})")));
+                    }
                     if (!string.IsNullOrWhiteSpace(g.Nota))
                     {
                         Celda(t, "Nota");

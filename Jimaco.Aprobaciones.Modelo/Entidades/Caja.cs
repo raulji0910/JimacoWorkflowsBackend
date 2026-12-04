@@ -237,6 +237,8 @@ public class GiroCaja
     public ICollection<MovimientoCaja> Movimientos { get; set; } = [];
     public ICollection<AdjuntoGiroCaja> Adjuntos { get; set; } = [];
 
+    public ICollection<GastoAdicionalGiroCaja> OtrosGastos { get; set; } = [];
+
     /// <summary>Vuelta que falta por entregar (0 si no hay).</summary>
     public decimal VueltaPendiente => Estado == EstadoGiroCaja.VueltaPendiente
         ? Math.Max(0, ValorEntregado - (ValorLegalizado ?? 0) - ValorVueltasRecibidas)
@@ -249,6 +251,21 @@ public enum EtapaAdjuntoGiroCaja
     Soporte = 1,
     /// <summary>Subido junto con la legalización (facturas y recibos de lo utilizado).</summary>
     Legalizacion = 2
+}
+
+/// <summary>
+/// Plata de un giro de OC que se usó en algo que no es de las OC (2026-12-04, pedido del usuario: "cuando las
+/// vueltas no cuadran porque se utilizó para otro gasto", y "que pueda ingresar más de uno"). Se legaliza
+/// aparte de lo pagado por cada OC, con concepto de la caja, para que contabilidad no lo vea como mayor valor de la OC.
+/// </summary>
+public class GastoAdicionalGiroCaja
+{
+    public int Id { get; set; }
+    public int GiroCajaId { get; set; }
+    public GiroCaja GiroCaja { get; set; } = null!;
+    public int ConceptoCajaId { get; set; }
+    public ConceptoCaja ConceptoCaja { get; set; } = null!;
+    public decimal Valor { get; set; }
 }
 
 /// <summary>

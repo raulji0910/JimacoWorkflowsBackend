@@ -454,6 +454,40 @@ public class CajaServiceTests
         Assert.Equal(EstadoGiroCaja.Anulado, giro.Estado);
     }
 
+    [Fact]
+    public async Task GiroConOc_OtrosGastos_CuadranLaLegalizacionConMotivo()
+    {
+        // 2026-12-04, giro #16 de producción: OC por 205.000 pagadas, 214.000 de vueltas y faltan 1.000 que se usaron en otra cosa.
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 205_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 420_000, null, [oc.Id]), Girador);
+        var transporte = await c.Servicio.CrearConceptoAsync(CajaJimaco, new GuardarConceptoCajaDto("PARQUEADERO E2E"), Admin);
+        var cafeteria = await c.Servicio.CrearConceptoAsync(CajaJimaco, new GuardarConceptoCajaDto("CAFETERIA E2E"), Admin);
+        var pagos = new[] { new PagoOrdenCompraGiroDto(oc.Id, 205_000) };
+
+        // Sin el gasto no cuadra (faltan 1.000).
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, "x", 214_000, pagos), Girador));
+        // Con gasto pero sin nota, no.
+        var otros = new[] { new OtroGastoGiroDto(transporte.Id, 600), new OtroGastoGiroDto(cafeteria.Id, 400) };
+        var sinNota = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 214_000, pagos, otros), Girador));
+        Assert.Contains("nota", sinNota.Message);
+        // El concepto de pago de OC no sirve como gasto adicional.
+        var conceptoOc = (await c.Servicio.ListarConceptosAsync(CajaJimaco, Admin)).Single(k => k.EsPagoOrdenCompra);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id,
+            new(0, "x", 214_000, pagos, [new OtroGastoGiroDto(conceptoOc.Id, 1_000)]), Girador));
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, "Parqueadero y tinto", 214_000, pagos, otros), Girador);
+
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(206_000, giro.ValorLegalizado);
+        Assert.Equal(2, giro.OtrosGastos!.Count);
+        Assert.Equal(1_000, giro.OtrosGastos.Sum(o => o.Valor));
+        Assert.Contains(giro.OtrosGastos, o => o.Concepto == "PARQUEADERO E2E" && o.Valor == 600);
+        Assert.Equal(794_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+    }
+
     private static ArchivoGiroCajaDto Archivo(string nombre, string tipo = "image/jpeg", int bytes = 10) =>
         new(nombre, tipo, new MemoryStream(new byte[bytes]));
 

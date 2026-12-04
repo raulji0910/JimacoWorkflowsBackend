@@ -1250,6 +1250,33 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.ToTable("FormasPagoWO");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.GastoAdicionalGiroCaja", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ConceptoCajaId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("GiroCajaId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Valor")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConceptoCajaId");
+
+                    b.HasIndex("GiroCajaId");
+
+                    b.ToTable("GastosAdicionalesGirosCaja");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.GiroCaja", b =>
                 {
                     b.Property<int>("Id")
@@ -3724,6 +3751,25 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Navigation("FacturaProveedor");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.GastoAdicionalGiroCaja", b =>
+                {
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.ConceptoCaja", "ConceptoCaja")
+                        .WithMany()
+                        .HasForeignKey("ConceptoCajaId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.GiroCaja", "GiroCaja")
+                        .WithMany("OtrosGastos")
+                        .HasForeignKey("GiroCajaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ConceptoCaja");
+
+                    b.Navigation("GiroCaja");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.GiroCaja", b =>
                 {
                     b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.Usuario", "AnuladoPorUsuario")
@@ -4126,6 +4172,8 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Navigation("Movimientos");
 
                     b.Navigation("OrdenesCompra");
+
+                    b.Navigation("OtrosGastos");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.InstanciaDocumento", b =>
