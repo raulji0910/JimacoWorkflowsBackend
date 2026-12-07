@@ -649,14 +649,16 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             marca.UltimaSincronizacionRemisiones = ahora;
     }
 
-    /// <summary>Ve la bandeja quien concilia o quien aprueba (Rol.PuedeContabilizarFacturasProveedor) — 2026-12-07: un rol
-    /// solo con "Contabiliza facturas de proveedor" no veía el menú.</summary>
+    /// <summary>
+    /// Ve la bandeja solo quien aprueba (Rol.PuedeContabilizarFacturasProveedor) y el administrador. 2026-12-07: el rol
+    /// Conciliador es solo para el menú Conciliación (pedido del usuario: el Asistente de Gerencia no debe verla).
+    /// </summary>
     private async Task ExigirPermisoAsync(int usuarioId, CancellationToken ct)
     {
         var tienePermiso = await db.UsuarioRoles
             .Where(ur => ur.UsuarioId == usuarioId && ur.Usuario.Activo)
             .AnyAsync(ur => ur.RolId == AppDbContext.RolAdminId
-                            || (ur.Rol.Activo && (ur.Rol.PuedeVerConciliacion || ur.Rol.PuedeContabilizarFacturasProveedor)), ct);
+                            || (ur.Rol.Activo && ur.Rol.PuedeContabilizarFacturasProveedor), ct);
         if (!tienePermiso)
             throw new UnauthorizedAccessException("No tenés permiso para ver las facturas de proveedor.");
     }

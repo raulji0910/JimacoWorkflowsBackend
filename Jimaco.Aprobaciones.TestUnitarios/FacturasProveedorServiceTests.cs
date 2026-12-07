@@ -175,6 +175,14 @@ public class FacturasProveedorServiceTests
     }
 
     [Fact]
+    public async Task ElConciliadorNoVeLaBandeja()
+    {
+        // 2026-12-07: el rol Conciliador es solo para Conciliación (Ana tiene solo ese rol).
+        var (_, s) = Crear();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => s.ObtenerBandejaAsync(Hoy.AddDays(-30), Hoy, Ana));
+    }
+
+    [Fact]
     public async Task SinPermisoOApagado_NoSeAprueba()
     {
         var (_, s) = Crear();
