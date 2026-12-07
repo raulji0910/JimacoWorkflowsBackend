@@ -505,8 +505,9 @@ public partial class CajaService(
             || ordenes.Any(o => pagos.All(p => p.InstanciaDocumentoId != o.InstanciaDocumentoId)))
             throw new InvalidOperationException("Escribe lo que se pagó por cada una de las OC del giro.");
         decimal Pagado(GiroCajaOrdenCompra o) => pagos.First(p => p.InstanciaDocumentoId == o.InstanciaDocumentoId).ValorPagado;
+        // 0 = el vale no se usó (no se compró esa OC; 2026-12-07): la plata vuelve como vueltas y la nota es obligatoria.
         foreach (var o in ordenes)
-            ValidarValor(Pagado(o), $"Lo pagado por la OC {o.InstanciaDocumento.NumeroReferencia}");
+            ValidarValor(Pagado(o), $"Lo pagado por la OC {o.InstanciaDocumento.NumeroReferencia}", permitirCero: true);
         // Otros gastos (no son de las OC): concepto activo de esta caja (no el de pago de OC) y valor en pesos.
         var otros = dto.OtrosGastos ?? [];
         if (otros.Count > 20)
@@ -1053,9 +1054,10 @@ public partial class CajaService(
     /// <summary>Al peso (las OC de WO traen centavos).</summary>
     public static decimal Pesos(decimal valor) => Math.Round(valor, 0, MidpointRounding.AwayFromZero);
 
-    private static decimal ValidarValor(decimal valor, string etiqueta)
+    private static decimal ValidarValor(decimal valor, string etiqueta, bool permitirCero = false)
     {
-        if (valor <= 0) throw new InvalidOperationException($"{etiqueta} debe ser mayor que cero.");
+        if (valor < 0 || (valor == 0 && !permitirCero))
+            throw new InvalidOperationException(permitirCero ? $"{etiqueta} no puede ser negativo." : $"{etiqueta} debe ser mayor que cero.");
         if (valor > ValorMaximoMovimiento) throw new InvalidOperationException($"{etiqueta} es demasiado alto.");
         if (valor != Math.Round(valor, 0)) throw new InvalidOperationException($"{etiqueta} va en pesos, sin centavos.");
         return valor;

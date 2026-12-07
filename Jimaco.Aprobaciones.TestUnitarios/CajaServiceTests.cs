@@ -290,6 +290,37 @@ public class CajaServiceTests
     }
 
     [Fact]
+    public async Task GiroConOc_ValeNoUsado_PagadoCero_DevuelveTodoConMotivo()
+    {
+        // 2026-12-07: se giraron 300.000 para dos OC (170.000 + 80.000); la de 80.000 no se compró (el vale no se usó).
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc1) = CrearOc(c.Db, 170_000);
+        var (_, oc2) = CrearOc(c.Db, 80_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 300_000, null, [oc1.Id, oc2.Id]), Girador);
+        var pagos = new[] { new PagoOrdenCompraGiroDto(oc1.Id, 170_000), new PagoOrdenCompraGiroDto(oc2.Id, 0) };
+
+        // Sin motivo no deja (0 es distinto del valor de la OC); negativo nunca.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, null, 130_000, pagos), Girador));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id,
+            new(0, "x", 130_000, [new PagoOrdenCompraGiroDto(oc1.Id, 170_000), new PagoOrdenCompraGiroDto(oc2.Id, -1)]), Girador));
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, "El proveedor no tenía la mercancía", 130_000, pagos), Girador);
+
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(170_000, giro.ValorLegalizado);
+        Assert.Equal(130_000, giro.ValorVueltasRecibidas);
+        Assert.Equal(0, giro.OrdenesCompra.Single(o => o.InstanciaDocumentoId == oc2.Id).ValorPagado);
+        Assert.Equal(830_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+
+        // Todas en cero: se devuelve todo lo girado.
+        var (_, oc3) = CrearOc(c.Db, 50_000);
+        var otro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 60_000, null, [oc3.Id]), Girador);
+        otro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, otro.Id, new(0, "No se usó", 60_000, [new PagoOrdenCompraGiroDto(oc3.Id, 0)]), Girador);
+        Assert.Equal((EstadoGiroCaja.Cerrado, 0m), (otro.Estado, otro.ValorLegalizado));
+    }
+
+    [Fact]
     public async Task GiroConOc_SinDiferencia_NoPideNota_YSiNoCuadraNoDeja()
     {
         var c = Crear();
