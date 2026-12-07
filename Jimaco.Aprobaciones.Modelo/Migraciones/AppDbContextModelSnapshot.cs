@@ -857,6 +857,69 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.ToTable("CotizacionRenglones");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.CreacionFacturaCompra", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AprobadoPor")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("AprobadoPorUsuarioId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("DatosJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("int");
+
+                    b.Property<int>("FacturaProveedorId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("FechaAprobacion")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("FechaCreacionWO")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("IdAsientoContableWO")
+                        .HasColumnType("int");
+
+                    b.Property<string>("MensajeError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<decimal>("NetoAPagar")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("NumeroWO")
+                        .HasPrecision(18)
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<string>("Prefijo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("Total")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Estado");
+
+                    b.HasIndex("FacturaProveedorId", "Estado");
+
+                    b.ToTable("CreacionesFacturaCompra");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.CuentaBancoWO", b =>
                 {
                     b.Property<int>("Id")
@@ -2365,6 +2428,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<int>("IdAsientoContable")
                         .HasColumnType("int");
 
+                    b.Property<int?>("IdDireccionProveedor")
+                        .HasColumnType("int");
+
                     b.Property<int?>("IdPropiedadRetencion")
                         .HasColumnType("int");
 
@@ -2382,6 +2448,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .HasColumnType("nvarchar(300)");
 
                     b.Property<int>("Numero")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PlazoProveedor")
                         .HasColumnType("int");
 
                     b.Property<string>("Referencia")
@@ -2689,6 +2758,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<bool>("PuedeConsultarPagos")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("PuedeContabilizarFacturasProveedor")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("PuedeCrearCotizaciones")
                         .HasColumnType("bit");
 
@@ -2739,6 +2811,7 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                             PuedeAdministrarCajaFerrealiados = false,
                             PuedeAdministrarCajaJimaco = false,
                             PuedeConsultarPagos = false,
+                            PuedeContabilizarFacturasProveedor = false,
                             PuedeCrearCotizaciones = false,
                             PuedeDevolverCualquierDocumento = false,
                             PuedeGestionarAlistamiento = false,
@@ -3945,6 +4018,17 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .IsRequired();
 
                     b.Navigation("Cotizacion");
+                });
+
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.CreacionFacturaCompra", b =>
+                {
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.FacturaProveedor", "FacturaProveedor")
+                        .WithMany()
+                        .HasForeignKey("FacturaProveedorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("FacturaProveedor");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.DefinicionFlujo", b =>

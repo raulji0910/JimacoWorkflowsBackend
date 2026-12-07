@@ -51,6 +51,10 @@ public static class DocumentosRunner
         if (!await CrearCotizacionesAsync(config, api, Log))
             huboError = true;
 
+        // ---- Facturas de proveedor aprobadas por Contabilidad → FCJ en WO (2026-12-07) ----
+        if (!await CrearFacturasCompraAsync(config, api, Log))
+            huboError = true;
+
         // ---- Productos (incremental) ----
         try
         {
@@ -206,6 +210,70 @@ public static class DocumentosRunner
             log($"ERROR con las cotizaciones pendientes: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Graba en WO las facturas de compra (FCJ, tipo CREM) que Contabilidad aprobó en "Facturas de proveedor".
+    /// Se enciende en la página (Parámetros → Crear en World Office, con el prefijo de prueba FCJ-2 primero);
+    /// <c>Documentos:CrearFacturasCompra</c>=false la apaga aquí aunque la página diga que sí. Usa la misma
+    /// <c>WorldOffice:ConnectionStringEscritura</c> que las cotizaciones y los CE.
+    /// </summary>
+    private static async Task<bool> CrearFacturasCompraAsync(IConfiguration config, JimacoAprobacionesClient api, Action<string> log)
+    {
+        if (bool.TryParse(config["Documentos:CrearFacturasCompra"], out var activoLocal) && !activoLocal) return true;
+
+        PendientesFacturasCompraDto pendientes;
+        try
+        {
+            pendientes = await api.ListarFacturasCompraPendientesAsync();
+        }
+        catch (Exception ex)
+        {
+            log($"ERROR consultando las facturas de compra aprobadas: {ex.Message}");
+            return false;
+        }
+        if (!pendientes.CrearEnWorldOffice)
+        {
+            if (pendientes.EnCola > 0)
+                log($"Hay {pendientes.EnCola} factura(s) de compra aprobada(s), pero la creación en WO está APAGADA en la página (Facturas de proveedor → Parámetros).");
+            return true;
+        }
+        if (pendientes.Pendientes.Count == 0) return true;
+
+        var conexionEscritura = config["WorldOffice:ConnectionStringEscritura"];
+        if (string.IsNullOrWhiteSpace(conexionEscritura))
+        {
+            log("Hay facturas de compra aprobadas pero falta WorldOffice:ConnectionStringEscritura — no se crean.");
+            return false;
+        }
+
+        var writer = new FacturaCompraWriter(conexionEscritura,
+            string.IsNullOrWhiteSpace(config["Documentos:NomPc"]) ? "APROBACIONES" : config["Documentos:NomPc"]!.Trim(),
+            string.IsNullOrWhiteSpace(config["Documentos:ColumnaMarcaFacturaCompra"]) ? "Personalizado8" : config["Documentos:ColumnaMarcaFacturaCompra"]!.Trim());
+        foreach (var pendiente in pendientes.Pendientes)
+        {
+            var etiqueta = $"Factura {pendiente.Datos.NumeroFactura} (aprobación #{pendiente.CreacionId})";
+            try
+            {
+                var resultado = await writer.CrearAsync(pendiente);
+                if (resultado.Resultado == ResultadoCreacionFacturaCompra.Conflicto)
+                {
+                    log($"  {etiqueta}: WO no la aceptó — {resultado.Mensaje}");
+                    await api.ReportarErrorFacturaCompraAsync(pendiente.CreacionId, resultado.Mensaje ?? "World Office no aceptó la factura.");
+                    continue;
+                }
+                await api.ConfirmarFacturaCompraCreadaAsync(pendiente.CreacionId,
+                    new FacturaCompraCreadaDto(resultado.Prefijo!, resultado.Numero!.Value, resultado.IdAsientoContable!.Value));
+                log($"  {etiqueta} -> {resultado.Prefijo} {resultado.Numero:0}" +
+                    (resultado.Resultado == ResultadoCreacionFacturaCompra.YaExistia ? " (ya estaba creada, se avisó a la Api)." : " creada en WO."));
+            }
+            catch (Exception ex)
+            {
+                // Error técnico (conexión, permisos): queda PorCrear y se reintenta en la próxima corrida.
+                log($"  ERROR creando la {etiqueta}: {ex.Message}");
+            }
+        }
+        return true;
     }
 
     private static bool Vencio(DateTime? ultimaVez, int minutos) =>

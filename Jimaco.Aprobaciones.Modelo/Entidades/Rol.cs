@@ -95,6 +95,12 @@ public class Rol
     public bool PuedeCrearCotizaciones { get; set; }
 
     /// <summary>
+    /// "Contabiliza facturas de proveedor" (2026-12-07, Contabilidad / Camilo): aprueba en la bandeja de
+    /// Facturas de proveedor las FCJ que el Sincronizador graba en World Office. Ver CreacionFacturaCompra.
+    /// </summary>
+    public bool PuedeContabilizarFacturasProveedor { get; set; }
+
+    /// <summary>
     /// Cajas menores (2026-11-27): "Administrador de caja" — tope, saldo mínimo, conceptos, recargas,
     /// arqueos/ajustes y anulaciones, además de todo lo del girador. Uno por empresa (cada empresa
     /// tiene su caja). Ver <see cref="Caja"/>.

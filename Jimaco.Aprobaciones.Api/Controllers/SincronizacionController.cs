@@ -211,6 +211,25 @@ public class SincronizacionController(IInstanciaDocumentoService instanciaServic
         [FromBody] IReadOnlyList<RemisionProveedorEntradaDto> remisiones, CancellationToken ct) =>
         Ok(await facturasProveedorService.SincronizarRemisionesAsync(remisiones, ct));
 
+    /// <summary>FCJ aprobadas por Contabilidad, para que el Sincronizador --documentos las grabe en WO (fase 2).</summary>
+    [HttpGet("facturas-proveedor/pendientes")]
+    public async Task<ActionResult<PendientesFacturasCompraDto>> ListarFacturasCompraPendientes(CancellationToken ct) =>
+        Ok(await facturasProveedorService.ListarPendientesCreacionAsync(ct));
+
+    [HttpPost("facturas-proveedor/{creacionId:int}/creada")]
+    public async Task<IActionResult> ConfirmarFacturaCompraCreada(int creacionId, FacturaCompraCreadaDto dto, CancellationToken ct)
+    {
+        await facturasProveedorService.ConfirmarCreadaAsync(creacionId, dto, ct);
+        return Ok();
+    }
+
+    [HttpPost("facturas-proveedor/{creacionId:int}/error")]
+    public async Task<IActionResult> ReportarErrorFacturaCompra(int creacionId, ErrorCreacionFacturaCompraDto dto, CancellationToken ct)
+    {
+        await facturasProveedorService.ReportarErrorCreacionAsync(creacionId, dto.Mensaje, ct);
+        return Ok();
+    }
+
     /// <summary>Después de los lotes: borra las RPJ de la ventana que ya no existen en WO.</summary>
     [HttpPost("conciliacion/remisiones-proveedor/depurar")]
     [RequestSizeLimit(50_000_000)]

@@ -25,4 +25,6 @@ public record LoginResponseDto(string Token, string Nombre, string Email, IReadO
     // Menú Cotizaciones (2026-11-25) — ver Rol.PuedeCrearCotizaciones.
     bool PuedeCrearCotizaciones = false,
     // Cajas menores (2026-11-27): ve el menú Cajas (cualquiera de los cuatro permisos de caja).
-    bool PuedeVerCajas = false);
+    bool PuedeVerCajas = false,
+    // Facturas de proveedor automáticas (2026-12-07): aprueba las FCJ que se graban en WO.
+    bool PuedeContabilizarFacturasProveedor = false);

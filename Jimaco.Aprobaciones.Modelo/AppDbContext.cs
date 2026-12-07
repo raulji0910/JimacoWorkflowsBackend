@@ -54,6 +54,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<RemisionProveedorWorldOffice> RemisionesProveedorWorldOffice => Set<RemisionProveedorWorldOffice>();
     public DbSet<RemisionProveedorWorldOfficeRenglon> RemisionProveedorWorldOfficeRenglones => Set<RemisionProveedorWorldOfficeRenglon>();
     public DbSet<ConfiguracionFacturasProveedor> ConfiguracionFacturasProveedor => Set<ConfiguracionFacturasProveedor>();
+    public DbSet<CreacionFacturaCompra> CreacionesFacturaCompra => Set<CreacionFacturaCompra>();
     public DbSet<TipoGiro> TiposGiro => Set<TipoGiro>();
     public DbSet<ConfiguracionCuentasPorPagar> ConfiguracionesCuentasPorPagar => Set<ConfiguracionCuentasPorPagar>();
     public DbSet<TerceroWO> TercerosWO => Set<TerceroWO>();
@@ -569,6 +570,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .WithMany(x => x.Renglones)
                 .HasForeignKey(r => r.RemisionProveedorWorldOfficeId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CreacionFacturaCompra>(e =>
+        {
+            e.HasIndex(c => new { c.FacturaProveedorId, c.Estado });
+            e.HasIndex(c => c.Estado);
+            e.Property(c => c.FechaAprobacion).HasConversion(ConversorFechaUtc);
+            e.Property(c => c.FechaCreacionWO).HasConversion(ConversorFechaUtcNullable);
+            e.Property(c => c.NumeroWO).HasPrecision(18, 0);
+            e.HasOne(c => c.FacturaProveedor)
+                .WithMany()
+                .HasForeignKey(c => c.FacturaProveedorId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<ConfiguracionFacturasProveedor>(e =>

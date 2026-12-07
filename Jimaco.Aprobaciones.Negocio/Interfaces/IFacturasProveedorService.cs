@@ -14,4 +14,13 @@ public interface IFacturasProveedorService
     Task<DetalleFacturaAutomaticaDto?> ObtenerDetalleAsync(int facturaId, int usuarioId, CancellationToken ct = default);
     Task<ConfiguracionFacturasProveedorDto> ObtenerConfiguracionAsync(int usuarioId, CancellationToken ct = default);
     Task<ConfiguracionFacturasProveedorDto> ActualizarConfiguracionAsync(ActualizarConfiguracionFacturasProveedorDto dto, int usuarioId, CancellationToken ct = default);
+
+    // Fase 2 (Rol.PuedeContabilizarFacturasProveedor): aprobar → el Sincronizador graba la FCJ en WO.
+    Task<CrearFacturasCompraResultadoDto> AprobarAsync(CrearFacturasCompraDto dto, int usuarioId, CancellationToken ct = default);
+    Task DescartarCreacionAsync(int creacionId, int usuarioId, CancellationToken ct = default);
+
+    // Sincronizador --documentos.
+    Task<PendientesFacturasCompraDto> ListarPendientesCreacionAsync(CancellationToken ct = default);
+    Task ConfirmarCreadaAsync(int creacionId, FacturaCompraCreadaDto dto, CancellationToken ct = default);
+    Task ReportarErrorCreacionAsync(int creacionId, string mensaje, CancellationToken ct = default);
 }

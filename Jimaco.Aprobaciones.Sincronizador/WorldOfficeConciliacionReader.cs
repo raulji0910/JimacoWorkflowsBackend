@@ -24,7 +24,7 @@ public class WorldOfficeConciliacionReader(string connectionString)
 
     private record RemisionRow(int IdAsientoContable, decimal DocumentoNumero, DateTime Fecha, int? IdTercero, string? Identificacion,
         string? Nombre, string? Apellidos, string? DocumentoExterno, string? Nota, string? EmisorNombre, string? EmisorApellidos,
-        bool Anulada, bool AplicaReteIca, decimal? TarifaIca, int? IdPropiedadRetencion);
+        bool Anulada, bool AplicaReteIca, decimal? TarifaIca, int? IdPropiedadRetencion, int? Plazo, int? IdDireccion);
 
     private record RenglonRemisionRow(int IdAsientoContable, int Renglon, int IdInventario, string? Codigo, string? Descripcion,
         decimal? Cantidad, decimal? ValorUnitario, decimal? Iva, string? Bodega, string? Unidad, decimal? NumeroOc,
@@ -183,7 +183,9 @@ public class WorldOfficeConciliacionReader(string connectionString)
                 CAST(CASE WHEN a.senAnulado = -1 THEN 1 ELSE 0 END AS bit) AS Anulada,
                 CAST(CASE WHEN t.AplicaReteIca = -1 THEN 1 ELSE 0 END AS bit) AS AplicaReteIca,
                 t.TarifaIca,
-                t.IdPropiedadRetencion
+                t.IdPropiedadRetencion,
+                CAST(t.Plazo AS int)       AS Plazo,
+                a.IdDirecciónExterno       AS IdDireccion
             FROM [CuentasContables - Asientos] a
             LEFT JOIN Terceros t ON t.IdTercero = a.IdTerceroExterno
             LEFT JOIN Terceros e ON e.IdTercero = a.IdTerceroInterno
@@ -277,7 +279,9 @@ public class WorldOfficeConciliacionReader(string connectionString)
                         r.FormaPagoOc,
                         r.CantidadOc,
                         r.ValorUnitarioOc))
-                    .ToList()))
+                    .ToList(),
+                c.Plazo ?? 0,
+                c.IdDireccion))
             .ToList();
     }
 

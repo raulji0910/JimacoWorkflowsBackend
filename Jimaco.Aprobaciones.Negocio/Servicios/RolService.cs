@@ -15,7 +15,8 @@ public class RolService(AppDbContext db) : IRolService
                 r.Id, r.Nombre, r.Descripcion, r.Activo,
                 r.PuedeDevolverCualquierDocumento, r.PuedeGestionarAlistamiento, r.PuedeVerAlistamiento, r.PuedeVerCuentasPorPagar, r.PuedePagarCuentas,
                 r.PuedeGestionarAlistamientoFerrealiados, r.PuedeVerAlistamientoFerrealiados, r.PuedeConsultarPagos, r.PuedeVerConciliacion, r.PuedeCrearCotizaciones,
-                r.PuedeAdministrarCajaJimaco, r.PuedeGirarCajaJimaco, r.PuedeAdministrarCajaFerrealiados, r.PuedeGirarCajaFerrealiados))
+                r.PuedeAdministrarCajaJimaco, r.PuedeGirarCajaJimaco, r.PuedeAdministrarCajaFerrealiados, r.PuedeGirarCajaFerrealiados,
+                r.PuedeContabilizarFacturasProveedor))
             .ToListAsync(ct);
 
     public async Task<RolDto> CrearAsync(CrearRolDto dto, CancellationToken ct = default)
@@ -41,7 +42,8 @@ public class RolService(AppDbContext db) : IRolService
             PuedeAdministrarCajaJimaco = dto.PuedeAdministrarCajaJimaco,
             PuedeGirarCajaJimaco = dto.PuedeGirarCajaJimaco,
             PuedeAdministrarCajaFerrealiados = dto.PuedeAdministrarCajaFerrealiados,
-            PuedeGirarCajaFerrealiados = dto.PuedeGirarCajaFerrealiados
+            PuedeGirarCajaFerrealiados = dto.PuedeGirarCajaFerrealiados,
+            PuedeContabilizarFacturasProveedor = dto.PuedeContabilizarFacturasProveedor
         };
         db.Roles.Add(rol);
         await db.SaveChangesAsync(ct);
@@ -74,6 +76,7 @@ public class RolService(AppDbContext db) : IRolService
         rol.PuedeGirarCajaJimaco = dto.PuedeGirarCajaJimaco;
         rol.PuedeAdministrarCajaFerrealiados = dto.PuedeAdministrarCajaFerrealiados;
         rol.PuedeGirarCajaFerrealiados = dto.PuedeGirarCajaFerrealiados;
+        rol.PuedeContabilizarFacturasProveedor = dto.PuedeContabilizarFacturasProveedor;
         await db.SaveChangesAsync(ct);
 
         return MapearDto(rol);
@@ -83,5 +86,6 @@ public class RolService(AppDbContext db) : IRolService
         rol.Id, rol.Nombre, rol.Descripcion, rol.Activo,
         rol.PuedeDevolverCualquierDocumento, rol.PuedeGestionarAlistamiento, rol.PuedeVerAlistamiento, rol.PuedeVerCuentasPorPagar, rol.PuedePagarCuentas,
         rol.PuedeGestionarAlistamientoFerrealiados, rol.PuedeVerAlistamientoFerrealiados, rol.PuedeConsultarPagos, rol.PuedeVerConciliacion, rol.PuedeCrearCotizaciones,
-        rol.PuedeAdministrarCajaJimaco, rol.PuedeGirarCajaJimaco, rol.PuedeAdministrarCajaFerrealiados, rol.PuedeGirarCajaFerrealiados);
+        rol.PuedeAdministrarCajaJimaco, rol.PuedeGirarCajaJimaco, rol.PuedeAdministrarCajaFerrealiados, rol.PuedeGirarCajaFerrealiados,
+        rol.PuedeContabilizarFacturasProveedor);
 }

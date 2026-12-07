@@ -23,7 +23,9 @@ public record RolDto(
     bool PuedeAdministrarCajaJimaco = false,
     bool PuedeGirarCajaJimaco = false,
     bool PuedeAdministrarCajaFerrealiados = false,
-    bool PuedeGirarCajaFerrealiados = false);
+    bool PuedeGirarCajaFerrealiados = false,
+    // Facturas de proveedor automáticas (2026-12-07) — ver Rol.PuedeContabilizarFacturasProveedor.
+    bool PuedeContabilizarFacturasProveedor = false);
 
 public record CrearRolDto(
     string Nombre,
@@ -46,7 +48,9 @@ public record CrearRolDto(
     bool PuedeAdministrarCajaJimaco = false,
     bool PuedeGirarCajaJimaco = false,
     bool PuedeAdministrarCajaFerrealiados = false,
-    bool PuedeGirarCajaFerrealiados = false);
+    bool PuedeGirarCajaFerrealiados = false,
+    // Facturas de proveedor automáticas (2026-12-07) — ver Rol.PuedeContabilizarFacturasProveedor.
+    bool PuedeContabilizarFacturasProveedor = false);
 
 public record ActualizarRolDto(
     string Nombre,
@@ -70,4 +74,6 @@ public record ActualizarRolDto(
     bool PuedeAdministrarCajaJimaco = false,
     bool PuedeGirarCajaJimaco = false,
     bool PuedeAdministrarCajaFerrealiados = false,
-    bool PuedeGirarCajaFerrealiados = false);
+    bool PuedeGirarCajaFerrealiados = false,
+    // Facturas de proveedor automáticas (2026-12-07) — ver Rol.PuedeContabilizarFacturasProveedor.
+    bool PuedeContabilizarFacturasProveedor = false);

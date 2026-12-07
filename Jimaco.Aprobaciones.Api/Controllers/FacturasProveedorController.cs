@@ -37,6 +37,27 @@ public class FacturasProveedorController(IFacturasProveedorService servicio, Tim
         return detalle is null ? NotFound(new { mensaje = "Factura no encontrada." }) : Ok(detalle);
     }
 
+    /// <summary>Fase 2: Contabilidad aprueba y el Sincronizador graba la FCJ en WO.</summary>
+    [HttpPost("aprobar")]
+    public async Task<ActionResult<CrearFacturasCompraResultadoDto>> Aprobar(CrearFacturasCompraDto dto, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await servicio.AprobarAsync(dto, UsuarioActualId, ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { mensaje = ex.Message });
+        }
+    }
+
+    [HttpPost("creaciones/{creacionId:int}/descartar")]
+    public async Task<IActionResult> Descartar(int creacionId, CancellationToken ct)
+    {
+        await servicio.DescartarCreacionAsync(creacionId, UsuarioActualId, ct);
+        return NoContent();
+    }
+
     [HttpGet("configuracion")]
     public async Task<ActionResult<ConfiguracionFacturasProveedorDto>> Configuracion(CancellationToken ct)
         => Ok(await servicio.ObtenerConfiguracionAsync(UsuarioActualId, ct));

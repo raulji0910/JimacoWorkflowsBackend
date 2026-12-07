@@ -352,6 +352,24 @@ public class JimacoAprobacionesClient(HttpClient http, string email, string pass
         return (await response.Content.ReadFromJsonAsync<IReadOnlyList<PendienteCreacionCotizacionDto>>(JsonOpciones, ct))!;
     }
 
+    // ---- Facturas de proveedor automáticas, fase 2 (2026-12-07): FCJ aprobadas → WO ----
+
+    public async Task<PendientesFacturasCompraDto> ListarFacturasCompraPendientesAsync(CancellationToken ct = default)
+    {
+        await AsegurarTokenAsync(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/sincronizacion/facturas-proveedor/pendientes");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _token);
+        using var response = await http.SendAsync(request, ct);
+        await LanzarSiErrorAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<PendientesFacturasCompraDto>(JsonOpciones, ct))!;
+    }
+
+    public async Task ConfirmarFacturaCompraCreadaAsync(int creacionId, FacturaCompraCreadaDto dto, CancellationToken ct = default) =>
+        await EnviarSinRespuestaAsync($"api/sincronizacion/facturas-proveedor/{creacionId}/creada", dto, ct);
+
+    public async Task ReportarErrorFacturaCompraAsync(int creacionId, string mensaje, CancellationToken ct = default) =>
+        await EnviarSinRespuestaAsync($"api/sincronizacion/facturas-proveedor/{creacionId}/error", new ErrorCreacionFacturaCompraDto(mensaje), ct);
+
     public async Task ConfirmarCotizacionCreadaAsync(int cotizacionId, CotizacionCreadaDto dto, CancellationToken ct = default) =>
         await EnviarSinRespuestaAsync($"api/sincronizacion/documentos-wo/cotizaciones/{cotizacionId}/creada", dto, ct);
 

@@ -56,6 +56,12 @@ public class RemisionProveedorWorldOffice
 
     public int? IdPropiedadRetencion { get; set; }
 
+    /// <summary>Terceros.Plazo (días): vencimiento de la deuda = fecha de la factura + plazo (921 de 933 CREM).</summary>
+    public int PlazoProveedor { get; set; }
+
+    /// <summary>IdDirecciónExterno de la RPJ (sucursal del proveedor): la FCJ lleva la misma.</summary>
+    public int? IdDireccionProveedor { get; set; }
+
     public DateTime FechaSincronizacion { get; set; }
 
     public ICollection<RemisionProveedorWorldOfficeRenglon> Renglones { get; set; } = [];
@@ -119,6 +125,64 @@ public class RemisionProveedorWorldOfficeRenglon
     public int? IdAsientoFacturaCompra { get; set; }
 
     public int? NumeroFacturaCompra { get; set; }
+}
+
+public enum EstadoCreacionFacturaCompra
+{
+    /// <summary>Aprobada por Contabilidad, esperando al Sincronizador.</summary>
+    PorCrear = 1,
+    /// <summary>Grabada en WO (Prefijo/Numero/IdAsientoContableWO).</summary>
+    Creada = 2,
+    /// <summary>WO no la aceptó (MensajeError). Contabilidad la descarta y vuelve a la bandeja.</summary>
+    Error = 3,
+    /// <summary>Descartada después de un error: la factura vuelve a la bandeja.</summary>
+    Descartada = 4
+}
+
+/// <summary>
+/// Una FCJ aprobada en el portal para grabarla en WO (fase 2, 2026-12-07). <see cref="DatosJson"/> guarda
+/// la FCJ CONGELADA tal como la aprobó Contabilidad (renglones de las RPJ, asiento, retenciones): el
+/// Sincronizador graba eso, no lo que se recalcule después. Una factura tiene a lo sumo una creación
+/// activa (PorCrear, Creada o Error).
+/// </summary>
+public class CreacionFacturaCompra
+{
+    public int Id { get; set; }
+
+    public int FacturaProveedorId { get; set; }
+    public FacturaProveedor? FacturaProveedor { get; set; }
+
+    public EstadoCreacionFacturaCompra Estado { get; set; } = EstadoCreacionFacturaCompra.PorCrear;
+
+    /// <summary>Prefijo de WO con que se aprobó (FCJ-2 pruebas / FCJ).</summary>
+    [MaxLength(20)]
+    public required string Prefijo { get; set; }
+
+    /// <summary>La FCJ congelada (FcjParaCrearDto en JSON).</summary>
+    public required string DatosJson { get; set; }
+
+    /// <summary>Base + IVA (lo que WO guarda en TotalesDocumentos).</summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal Total { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal NetoAPagar { get; set; }
+
+    public int AprobadoPorUsuarioId { get; set; }
+
+    [MaxLength(200)]
+    public required string AprobadoPor { get; set; }
+
+    public DateTime FechaAprobacion { get; set; }
+
+    public decimal? NumeroWO { get; set; }
+
+    public int? IdAsientoContableWO { get; set; }
+
+    public DateTime? FechaCreacionWO { get; set; }
+
+    [MaxLength(1000)]
+    public string? MensajeError { get; set; }
 }
 
 /// <summary>

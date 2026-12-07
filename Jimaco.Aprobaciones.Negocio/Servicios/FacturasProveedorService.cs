@@ -4,6 +4,7 @@ using Jimaco.Aprobaciones.Negocio.Conciliacion;
 using Jimaco.Aprobaciones.Negocio.DTOs;
 using Jimaco.Aprobaciones.Negocio.FacturasProveedor;
 using Jimaco.Aprobaciones.Negocio.Interfaces;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jimaco.Aprobaciones.Negocio.Servicios;
@@ -54,6 +55,8 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             r.AplicaReteIca = e.AplicaReteIca;
             r.TarifaIca = e.TarifaIca;
             r.IdPropiedadRetencion = e.IdPropiedadRetencion;
+            r.PlazoProveedor = e.PlazoProveedor;
+            r.IdDireccionProveedor = e.IdDireccionProveedor;
 
             var renglones = e.Renglones.Select(x => new RemisionProveedorWorldOfficeRenglon
             {
@@ -122,7 +125,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
 
         var facturas = calculo.Resultado.Facturas
             .Where(r => r.Xml.Factura.FechaEmision >= desde && r.Xml.Factura.FechaEmision <= hasta)
-            .Select(Map)
+            .Select(r => Map(r, calculo.Creaciones.GetValueOrDefault(r.Xml.FacturaId)))
             .OrderByDescending(f => f.FechaEmision).ThenBy(f => f.NombreProveedor)
             .ToList();
 
@@ -145,7 +148,9 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             facturas.Count(f => f.Estado == EstadoFacturaAutomatica.Registrada),
             facturas.Count(f => f.Comparacion == ResultadoComparacion.Coincide),
             facturas.Count(f => f.Comparacion == ResultadoComparacion.Difiere),
-            sinFactura.Count);
+            sinFactura.Count,
+            facturas.Count(f => f.Estado is EstadoFacturaAutomatica.PorCrear or EstadoFacturaAutomatica.CreadaEnWO or EstadoFacturaAutomatica.ErrorCreacion),
+            facturas.Count(f => f.Estado == EstadoFacturaAutomatica.ErrorCreacion));
 
         var ultima = await db.SincronizacionConciliacion.AsNoTracking()
             .Where(s => s.Id == 1).Select(s => s.UltimaSincronizacionRemisiones).FirstOrDefaultAsync(ct);
@@ -199,7 +204,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             : new FacturaCompraRegistradaDto(fcj.Numero, fcj.Fecha, fcj.Base, fcj.Iva, fcj.ReteFuente, fcj.ReteIca, fcj.ReteIva,
                 fcj.ValorCaja > 0, fcj.ValorCaja + fcj.ValorProveedores);
 
-        return new DetalleFacturaAutomaticaDto(Map(resultado), renglonesXml, remisiones, resultado.Propuesta,
+        return new DetalleFacturaAutomaticaDto(Map(resultado, calculo.Creaciones.GetValueOrDefault(facturaId)), renglonesXml, remisiones, resultado.Propuesta,
             new RetencionesXmlDto(factura.ReteFuente, factura.ReteIca, factura.ReteIva), fcjDto, ordenesCompra);
     }
 
@@ -241,10 +246,183 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         config.UmbralReteIcaUvt = dto.UmbralReteIcaUvt;
         config.TarifaReteFuente = dto.TarifaReteFuente;
         config.PrefijoFacturaCompra = dto.PrefijoFacturaCompra.Trim().ToUpperInvariant();
+        if (dto.CrearEnWorldOffice is { } crear)
+            config.CrearEnWorldOffice = crear;
         config.FechaActualizacion = reloj.GetUtcNow().UtcDateTime;
         config.ActualizadoPor = Truncar(usuario!.Nombre, 200);
         await db.SaveChangesAsync(ct);
         return MapConfiguracion(config);
+    }
+
+    // ======================== Fase 2: aprobar y grabar en WO ========================
+
+    /// <summary>
+    /// Contabilidad aprueba facturas de la bandeja: se recalcula el cruce, se congela la FCJ (con las
+    /// retenciones que fije para las de "Revisar") y queda en cola para el Sincronizador. Solo "Lista" o
+    /// "Revisar" confirmada; nunca Diferencia, Falta remisión, Manual ni Registrada.
+    /// </summary>
+    public async Task<CrearFacturasCompraResultadoDto> AprobarAsync(CrearFacturasCompraDto dto, int usuarioId, CancellationToken ct = default)
+    {
+        var usuario = await ExigirContabilizarAsync(usuarioId, ct);
+        if (dto.Facturas is null || dto.Facturas.Count == 0)
+            throw new ArgumentException("Elegí al menos una factura.");
+        if (dto.Facturas.Count > 100)
+            throw new ArgumentException("Máximo 100 facturas por aprobación.");
+        if (string.IsNullOrWhiteSpace(usuario.UsuarioWO) || usuario.IdTerceroWO is null)
+            throw new InvalidOperationException("Tu usuario no tiene \"Usuario de WO\" y \"Persona en WO\" configurados (Administración → Usuarios): la FCJ sale con tu nombre como \"Elaborado por\".");
+
+        var calculo = await CalcularAsync(ct);
+        if (!calculo.Configuracion.CrearEnWorldOffice)
+            throw new InvalidOperationException("La creación de facturas en World Office está apagada (Parámetros).");
+
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        var rechazadas = new List<string>();
+        var aprobadas = 0;
+        foreach (var item in dto.Facturas.DistinctBy(f => f.FacturaId))
+        {
+            var r = calculo.Resultado.Facturas.FirstOrDefault(x => x.Xml.FacturaId == item.FacturaId);
+            var etiqueta = r is null ? $"Factura #{item.FacturaId}" : $"{r.Xml.Factura.Numero} ({r.Xml.Factura.NombreEmisor})";
+            if (r is null)
+            {
+                rechazadas.Add($"{etiqueta}: no está en la bandeja.");
+                continue;
+            }
+            if (calculo.Creaciones.ContainsKey(item.FacturaId))
+            {
+                rechazadas.Add($"{etiqueta}: ya fue aprobada.");
+                continue;
+            }
+            if (r.Estado == EstadoFacturaAutomatica.RevisarRetenciones && !item.Revisada)
+            {
+                rechazadas.Add($"{etiqueta}: está en \"Revisar\"; confirmá que la revisaste.");
+                continue;
+            }
+            if (r.Estado is not (EstadoFacturaAutomatica.Lista or EstadoFacturaAutomatica.RevisarRetenciones) || r.Propuesta is null)
+            {
+                rechazadas.Add($"{etiqueta}: en estado {r.Estado} no se puede crear.");
+                continue;
+            }
+            if (r.Propuesta.Asiento.Any(l => l.Cuenta.StartsWith('(')))
+            {
+                rechazadas.Add($"{etiqueta}: hay productos sin cuenta contable en WO; hacela a mano.");
+                continue;
+            }
+
+            FcjPropuesta propuesta;
+            try
+            {
+                propuesta = MotorFacturasProveedor.AjustarRetenciones(r.Propuesta, item.ReteFuente, item.ReteIca);
+            }
+            catch (ArgumentException ex)
+            {
+                rechazadas.Add($"{etiqueta}: {ex.Message}");
+                continue;
+            }
+
+            var primera = calculo.RemisionesPorAsiento[r.Remisiones[0].IdAsientoContable];
+            var ordenes = r.OrdenesCompra;
+            var datos = new FcjCongeladaDto(
+                item.FacturaId,
+                r.Xml.Factura.FechaEmision,
+                r.Xml.Factura.Numero.Trim(),
+                primera.IdTerceroProveedor,
+                primera.NitProveedor,
+                primera.IdDireccionProveedor,
+                primera.PlazoProveedor,
+                ordenes.Count == 0 ? null : string.Join("-", ordenes),
+                propuesta.Contado ? 1 : 2,
+                usuario.IdTerceroWO!.Value,
+                usuario.UsuarioWO!.Trim(),
+                r.Remisiones.SelectMany(x => x.Renglones)
+                    .Select(x => new RenglonFcjDto(x.IdRenglonWO, 0, x.Cantidad, x.ValorUnitario, x.PorcentajeIva))
+                    .ToList(),
+                propuesta,
+                r.Remisiones);
+            // El IdInventario lo valida el writer contra el renglón de la RPJ en WO (no se confía en la copia).
+            var idInventario = calculo.RemisionesPorAsiento.Values.SelectMany(x => x.Renglones).ToDictionary(x => x.IdRenglonWO, x => x.IdInventario);
+            datos = datos with { Renglones = datos.Renglones.Select(x => x with { IdInventario = idInventario.GetValueOrDefault(x.IdRenglonRpj) }).ToList() };
+
+            db.CreacionesFacturaCompra.Add(new CreacionFacturaCompra
+            {
+                FacturaProveedorId = item.FacturaId,
+                Estado = EstadoCreacionFacturaCompra.PorCrear,
+                Prefijo = calculo.Configuracion.PrefijoFacturaCompra,
+                DatosJson = JsonSerializer.Serialize(datos, OpcionesJson),
+                Total = propuesta.Base + propuesta.Iva,
+                NetoAPagar = propuesta.NetoAPagar,
+                AprobadoPorUsuarioId = usuarioId,
+                AprobadoPor = Truncar(usuario.Nombre, 200),
+                FechaAprobacion = ahora,
+            });
+            aprobadas++;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return new CrearFacturasCompraResultadoDto(aprobadas, rechazadas);
+    }
+
+    /// <summary>Una creación con error se descarta: la factura vuelve a la bandeja para corregirla o hacerla a mano.</summary>
+    public async Task DescartarCreacionAsync(int creacionId, int usuarioId, CancellationToken ct = default)
+    {
+        await ExigirContabilizarAsync(usuarioId, ct);
+        var creacion = await db.CreacionesFacturaCompra.FirstOrDefaultAsync(c => c.Id == creacionId, ct)
+            ?? throw new KeyNotFoundException("No existe esa aprobación.");
+        if (creacion.Estado != EstadoCreacionFacturaCompra.Error)
+            throw new InvalidOperationException(creacion.Estado == EstadoCreacionFacturaCompra.Creada
+                ? "Ya está grabada en World Office: para deshacerla hay que anularla en WO."
+                : "Solo se descarta una factura que World Office no aceptó.");
+        creacion.Estado = EstadoCreacionFacturaCompra.Descartada;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<PendientesFacturasCompraDto> ListarPendientesCreacionAsync(CancellationToken ct = default)
+    {
+        var config = await ConfiguracionAsync(ct);
+        var pendientes = await db.CreacionesFacturaCompra.AsNoTracking()
+            .Where(c => c.Estado == EstadoCreacionFacturaCompra.PorCrear)
+            .OrderBy(c => c.Id)
+            .ToListAsync(ct);
+        return new PendientesFacturasCompraDto(
+            config.CrearEnWorldOffice,
+            pendientes.Count,
+            config.CrearEnWorldOffice
+                ? pendientes.Select(c => new PendienteFacturaCompraDto(c.Id, c.Prefijo,
+                    JsonSerializer.Deserialize<FcjCongeladaDto>(c.DatosJson, OpcionesJson)!)).ToList()
+                : []);
+    }
+
+    public async Task ConfirmarCreadaAsync(int creacionId, FacturaCompraCreadaDto dto, CancellationToken ct = default)
+    {
+        var creacion = await db.CreacionesFacturaCompra.FirstOrDefaultAsync(c => c.Id == creacionId, ct)
+            ?? throw new KeyNotFoundException("No existe esa aprobación.");
+        if (!string.Equals(creacion.Prefijo, dto.Prefijo, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"El prefijo grabado ({dto.Prefijo}) no es el aprobado ({creacion.Prefijo}).");
+        creacion.Estado = EstadoCreacionFacturaCompra.Creada;
+        creacion.NumeroWO = dto.Numero;
+        creacion.IdAsientoContableWO = dto.IdAsientoContable;
+        creacion.FechaCreacionWO = reloj.GetUtcNow().UtcDateTime;
+        creacion.MensajeError = null;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task ReportarErrorCreacionAsync(int creacionId, string mensaje, CancellationToken ct = default)
+    {
+        var creacion = await db.CreacionesFacturaCompra.FirstOrDefaultAsync(c => c.Id == creacionId, ct)
+            ?? throw new KeyNotFoundException("No existe esa aprobación.");
+        if (creacion.Estado == EstadoCreacionFacturaCompra.Creada) return;
+        creacion.Estado = EstadoCreacionFacturaCompra.Error;
+        creacion.MensajeError = Truncar(string.IsNullOrWhiteSpace(mensaje) ? "World Office no aceptó la factura." : mensaje.Trim(), 1000);
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task<Usuario> ExigirContabilizarAsync(int usuarioId, CancellationToken ct)
+    {
+        var usuario = await db.Usuarios.AsNoTracking().FirstOrDefaultAsync(u => u.Id == usuarioId && u.Activo, ct);
+        var puede = usuario is not null && await db.UsuarioRoles
+            .AnyAsync(ur => ur.UsuarioId == usuarioId && ur.Rol.Activo && ur.Rol.PuedeContabilizarFacturasProveedor, ct);
+        if (!puede)
+            throw new UnauthorizedAccessException("No tenés permiso para aprobar facturas de proveedor (rol \"Contabiliza facturas de proveedor\").");
+        return usuario!;
     }
 
     // ======================== Cálculo ========================
@@ -252,7 +430,14 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
     private sealed record Calculo(
         ResultadoFacturasAutomaticas Resultado,
         ConfiguracionFacturasProveedor Configuracion,
-        Dictionary<int, string> Elaboro);
+        Dictionary<int, string> Elaboro,
+        Dictionary<int, CreacionFacturaCompra> Creaciones,
+        Dictionary<int, RemisionProveedorWorldOffice> RemisionesPorAsiento);
+
+    private static readonly EstadoCreacionFacturaCompra[] EstadosActivos =
+        [EstadoCreacionFacturaCompra.PorCrear, EstadoCreacionFacturaCompra.Creada, EstadoCreacionFacturaCompra.Error];
+
+    public static readonly JsonSerializerOptions OpcionesJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>
     /// Todo el cruce, con todas las remisiones sincronizadas (la ventana del Sincronizador) y los XML
@@ -288,6 +473,16 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 f.ValorCaja, f.ValorProveedores))
             .ToListAsync(ct);
 
+        // Facturas ya aprobadas (fase 2): salen del cruce y sus renglones de RPJ quedan reservados, aunque WO
+        // todavía no los muestre facturados (el Sincronizador las graba en el minuto siguiente o tienen error).
+        var creaciones = (await db.CreacionesFacturaCompra.AsNoTracking()
+                .Where(c => EstadosActivos.Contains(c.Estado))
+                .ToListAsync(ct))
+            .GroupBy(c => c.FacturaProveedorId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.Id).First());
+        var congeladas = creaciones.ToDictionary(p => p.Key, p => JsonSerializer.Deserialize<FcjCongeladaDto>(p.Value.DatosJson, OpcionesJson)!);
+        var reservados = congeladas.Values.SelectMany(d => d.Renglones.Select(r => r.IdRenglonRpj)).ToHashSet();
+
         var pagadasConCaja = await OrdenesPagadasConCajaAsync(ct);
         // Valor con IVA de las OC (para el respaldo "OC de contado pequeña = caja" mientras no se exija giro).
         var numerosOc = remisiones.SelectMany(r => r.Renglones).Where(x => x.NumeroOrdenCompra is not null)
@@ -300,21 +495,46 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             .ToDictionary(g => g.Key, g => g.Max(o => o.Total));
 
         var resultado = MotorFacturasProveedor.Procesar(
-            facturas.Select(f => new FacturaXml(f.Id, new FacturaElectronica(f.Cufe, f.Numero, f.TipoDocumento, f.FechaEmision,
+            facturas.Where(f => !creaciones.ContainsKey(f.Id)).Select(f => new FacturaXml(f.Id, new FacturaElectronica(f.Cufe, f.Numero, f.TipoDocumento, f.FechaEmision,
                 f.NitEmisor, f.NombreEmisor, f.NitReceptor, f.Subtotal, f.Iva, f.Total, f.ReferenciaOrden, [],
                 f.ReteFuente, f.ReteIca, f.ReteIva))),
             remisiones.Select(r => new RemisionProveedor(r.IdAsientoContable, r.Numero, r.Fecha, r.NitProveedor, r.NombreProveedor,
                 r.AplicaReteIca, r.TarifaIca, r.Anulada,
                 r.Renglones.OrderBy(x => x.IdRenglonWO).Select(x => new RenglonRemision(x.IdRenglonWO, x.Codigo, x.Descripcion,
                     x.Cantidad, x.ValorUnitario, x.PorcentajeIva, x.CuentaInventario, x.CuentaIva, x.NumeroOrdenCompra,
-                    x.IdAsientoFacturaCompra, x.FormaPagoOrdenCompra, x.CantidadOrdenCompra, x.ValorUnitarioOrdenCompra)).ToList())),
+                    reservados.Contains(x.IdRenglonWO) ? x.IdAsientoFacturaCompra ?? -1 : x.IdAsientoFacturaCompra,
+                    x.FormaPagoOrdenCompra, x.CantidadOrdenCompra, x.ValorUnitarioOrdenCompra)).ToList())),
             fcjs,
             pagadasConCaja,
             reglas,
             totalesOc);
 
+        // Las aprobadas vuelven a la lista con su estado de creación y la FCJ tal como se aprobó.
+        var aprobadas = new List<ResultadoFacturaAutomatica>();
+        foreach (var (facturaId, creacion) in creaciones)
+        {
+            var f = facturas.FirstOrDefault(x => x.Id == facturaId);
+            if (f is null) continue; // fuera de la ventana de XML
+            var datos = congeladas[facturaId];
+            var xml = new FacturaXml(f.Id, new FacturaElectronica(f.Cufe, f.Numero, f.TipoDocumento, f.FechaEmision,
+                f.NitEmisor, f.NombreEmisor, f.NitReceptor, f.Subtotal, f.Iva, f.Total, f.ReferenciaOrden, [],
+                f.ReteFuente, f.ReteIca, f.ReteIva));
+            var (estado, detalle) = creacion.Estado switch
+            {
+                EstadoCreacionFacturaCompra.Creada => (EstadoFacturaAutomatica.CreadaEnWO,
+                    $"Grabada en World Office como {creacion.Prefijo} {creacion.NumeroWO:0}."),
+                EstadoCreacionFacturaCompra.Error => (EstadoFacturaAutomatica.ErrorCreacion,
+                    $"World Office no la aceptó: {creacion.MensajeError}"),
+                _ => (EstadoFacturaAutomatica.PorCrear, $"Aprobada por {creacion.AprobadoPor}; el Sincronizador la graba en WO en el próximo minuto."),
+            };
+            var subtotal = datos.Remisiones.Sum(MotorFacturasProveedor.Subtotal);
+            aprobadas.Add(new ResultadoFacturaAutomatica(xml, estado, datos.Remisiones, datos.Propuesta, detalle,
+                f.Subtotal - subtotal, f.Iva - datos.Remisiones.Sum(MotorFacturasProveedor.Iva)));
+        }
+        resultado = resultado with { Facturas = resultado.Facturas.Concat(aprobadas).ToList() };
+
         var elaboro = remisiones.Where(r => r.Elaboro is not null).ToDictionary(r => r.IdAsientoContable, r => r.Elaboro!);
-        return new Calculo(resultado, config, elaboro);
+        return new Calculo(resultado, config, elaboro, creaciones, remisiones.ToDictionary(r => r.IdAsientoContable));
     }
 
     /// <summary>OC de Jimaco pagadas con un giro de caja menor (no anulado): su FCJ va de contado a CAJA GENERAL.</summary>
@@ -336,7 +556,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         => await db.ConfiguracionFacturasProveedor.AsNoTracking().FirstOrDefaultAsync(c => c.Id == 1, ct)
            ?? new ConfiguracionFacturasProveedor { Id = 1 };
 
-    private static FacturaAutomaticaDto Map(ResultadoFacturaAutomatica r)
+    private static FacturaAutomaticaDto Map(ResultadoFacturaAutomatica r, CreacionFacturaCompra? creacion = null)
     {
         var f = r.Xml.Factura;
         var p = r.Propuesta;
@@ -354,7 +574,12 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             p?.RetencionesSeguras,
             p?.ValorSegunOrdenCompra,
             p?.DiferenciaOrdenCompra,
-            p?.CuadraOrdenCompra);
+            p?.CuadraOrdenCompra,
+            creacion?.Id,
+            creacion?.NumeroWO is null ? null : $"{creacion.Prefijo} {creacion.NumeroWO:0}",
+            creacion?.MensajeError,
+            creacion?.AprobadoPor,
+            creacion?.FechaAprobacion);
     }
 
     private static ConfiguracionFacturasProveedorDto MapConfiguracion(ConfiguracionFacturasProveedor c)

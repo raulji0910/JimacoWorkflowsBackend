@@ -108,7 +108,14 @@ public enum EstadoFacturaAutomatica
     /// <summary>Proveedor sin remisiones (servicios, peajes…): la FCJ va a mano.</summary>
     Manual,
     /// <summary>Contabilidad ya grabó la FCJ en WO.</summary>
-    Registrada
+    Registrada,
+    // ---- Fase 2: aprobadas en el portal para grabarlas en WO (CreacionFacturaCompra) ----
+    /// <summary>Aprobada, esperando al Sincronizador.</summary>
+    PorCrear,
+    /// <summary>El sistema ya la grabó en WO.</summary>
+    CreadaEnWO,
+    /// <summary>WO no la aceptó: Contabilidad la revisa y la descarta.</summary>
+    ErrorCreacion
 }
 
 public enum ResultadoComparacion
@@ -122,7 +129,14 @@ public enum ResultadoComparacion
     SinDatos
 }
 
-public sealed record LineaAsiento(string Cuenta, string Concepto, decimal Debito, decimal Credito);
+public enum TipoLineaAsiento { Otro, Inventario, Iva, ReteFuente, ReteIca, Proveedores, Caja }
+
+/// <summary>
+/// Una línea del asiento. Tipo, BaseRetencion y Porcentaje son lo que WO guarda en BaseRet/PorcRet
+/// (IVA: base del grupo y 0.19; retefuente: base y 0.025; ReteICA: base y 0.01104).
+/// </summary>
+public sealed record LineaAsiento(string Cuenta, string Concepto, decimal Debito, decimal Credito,
+    TipoLineaAsiento Tipo = TipoLineaAsiento.Otro, decimal? BaseRetencion = null, decimal? Porcentaje = null);
 
 public sealed record FcjPropuesta(
     decimal Base,
@@ -594,21 +608,68 @@ public static class MotorFacturasProveedor
         var nota = $"COMPRA REMISIONADA {factura.Numero}";
         var asiento = new List<LineaAsiento>();
         foreach (var (cuenta, valor) in inventario)
-            asiento.Add(new LineaAsiento(cuenta, "Inventario", valor, 0m));
+            asiento.Add(new LineaAsiento(cuenta, "Inventario", valor, 0m, TipoLineaAsiento.Inventario));
         foreach (var g in renglones.Where(r => r.PorcentajeIva > 0)
                      .GroupBy(r => (Cuenta: r.CuentaIva ?? "(sin cuenta)", r.PorcentajeIva)).OrderBy(g => g.Key.Cuenta))
             asiento.Add(new LineaAsiento(g.Key.Cuenta, $"IVA descontable {g.Key.PorcentajeIva:0.##} %",
-                Math.Round(g.Sum(r => r.Base) * g.Key.PorcentajeIva / 100m, 0, MidpointRounding.AwayFromZero), 0m));
+                Math.Round(g.Sum(r => r.Base) * g.Key.PorcentajeIva / 100m, 0, MidpointRounding.AwayFromZero), 0m,
+                TipoLineaAsiento.Iva, Math.Round(g.Sum(r => r.Base), 0, MidpointRounding.AwayFromZero), g.Key.PorcentajeIva / 100m));
         if (reteFuente > 0)
-            asiento.Add(new LineaAsiento(cuentaRete, $"Retención en la fuente {tasa * 100m:0.##} %", 0m, reteFuente));
+            asiento.Add(new LineaAsiento(cuentaRete, $"Retención en la fuente {tasa * 100m:0.##} %", 0m, reteFuente,
+                TipoLineaAsiento.ReteFuente, baseTotal, tasa));
         if (reteIca > 0)
-            asiento.Add(new LineaAsiento(CuentaReteIca, $"ReteICA {tarifaIca:0.##} por mil", 0m, reteIca));
-        asiento.Add(new LineaAsiento(cuentaCredito, contado ? "Caja general (pagada con giro de caja)" : "Proveedores nacionales", 0m, neto));
+            asiento.Add(new LineaAsiento(CuentaReteIca, $"ReteICA {tarifaIca:0.##} por mil", 0m, reteIca,
+                TipoLineaAsiento.ReteIca, baseTotal, tarifaIca / 1000m));
+        asiento.Add(new LineaAsiento(cuentaCredito, contado ? "Caja general (pagada con giro de caja)" : "Proveedores nacionales", 0m, neto,
+            contado ? TipoLineaAsiento.Caja : TipoLineaAsiento.Proveedores));
 
         if (conGiro.Count > 0)
             avisos.Add($"La OC {string.Join(", ", conGiro)} se pagó con un giro de caja menor: va de contado a CAJA GENERAL.");
         return new FcjPropuesta(baseTotal, iva, reteFuente, tasa, cuentaRete, criterioRete, reteIca, tarifaIca, criterioIca,
             contado, cuentaCredito, neto, seguras, avisos, asiento, nota, valorSegunOc, diferenciaOc, cuadraOc && demasiado.Count == 0);
+    }
+
+    /// <summary>
+    /// La propuesta con las retenciones que fijó Contabilidad al aprobar una factura de "Revisar"
+    /// (null = deja la calculada). Rehace las líneas de retención y el crédito (neto).
+    /// </summary>
+    public static FcjPropuesta AjustarRetenciones(FcjPropuesta p, decimal? reteFuente, decimal? reteIca)
+    {
+        var rete = Math.Round(reteFuente ?? p.ReteFuente, 0, MidpointRounding.AwayFromZero);
+        var ica = Math.Round(reteIca ?? p.ReteIca, 0, MidpointRounding.AwayFromZero);
+        if (rete < 0 || ica < 0)
+            throw new ArgumentException("Las retenciones no pueden ser negativas.");
+        if (rete + ica >= p.Base)
+            throw new ArgumentException("Las retenciones no pueden ser mayores que la base.");
+        if (rete == p.ReteFuente && ica == p.ReteIca)
+            return p;
+
+        var tasa = p.Base == 0 ? 0m : Math.Round(rete / p.Base, 4);
+        var tarifaIca = p.Base == 0 ? 0m : Math.Round(ica / p.Base * 1000m, 2);
+        var neto = p.Base + p.Iva - rete - ica;
+        var asiento = p.Asiento
+            .Where(l => l.Tipo is not (TipoLineaAsiento.ReteFuente or TipoLineaAsiento.ReteIca or TipoLineaAsiento.Proveedores or TipoLineaAsiento.Caja))
+            .ToList();
+        if (rete > 0)
+            asiento.Add(new LineaAsiento(p.CuentaReteFuente, $"Retención en la fuente {tasa * 100m:0.##} % (fijada por Contabilidad)", 0m, rete,
+                TipoLineaAsiento.ReteFuente, p.Base, tasa));
+        if (ica > 0)
+            asiento.Add(new LineaAsiento(CuentaReteIca, $"ReteICA {tarifaIca:0.##} por mil (fijada por Contabilidad)", 0m, ica,
+                TipoLineaAsiento.ReteIca, p.Base, tarifaIca / 1000m));
+        asiento.Add(new LineaAsiento(p.CuentaCredito, p.Contado ? "Caja general (pagada con giro de caja)" : "Proveedores nacionales", 0m, neto,
+            p.Contado ? TipoLineaAsiento.Caja : TipoLineaAsiento.Proveedores));
+
+        return p with
+        {
+            ReteFuente = rete,
+            TasaReteFuente = tasa,
+            ReteIca = ica,
+            TarifaIcaPorMil = tarifaIca,
+            NetoAPagar = neto,
+            Asiento = asiento,
+            CriterioReteFuente = rete == p.ReteFuente ? p.CriterioReteFuente : $"Fijada por Contabilidad al aprobar (el sistema calculaba {Pesos(p.ReteFuente)}).",
+            CriterioReteIca = ica == p.ReteIca ? p.CriterioReteIca : $"Fijada por Contabilidad al aprobar (el sistema calculaba {Pesos(p.ReteIca)}).",
+        };
     }
 
     private static string Pesos(decimal valor) => valor.ToString("$#,##0;-$#,##0", System.Globalization.CultureInfo.GetCultureInfo("es-CO"));
