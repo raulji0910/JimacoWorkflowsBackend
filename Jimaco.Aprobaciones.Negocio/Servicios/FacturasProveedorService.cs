@@ -655,7 +655,8 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
     {
         var tienePermiso = await db.UsuarioRoles
             .Where(ur => ur.UsuarioId == usuarioId && ur.Usuario.Activo)
-            .AnyAsync(ur => ur.Rol.Activo && (ur.Rol.PuedeVerConciliacion || ur.Rol.PuedeContabilizarFacturasProveedor), ct);
+            .AnyAsync(ur => ur.RolId == AppDbContext.RolAdminId
+                            || (ur.Rol.Activo && (ur.Rol.PuedeVerConciliacion || ur.Rol.PuedeContabilizarFacturasProveedor)), ct);
         if (!tienePermiso)
             throw new UnauthorizedAccessException("No tenés permiso para ver las facturas de proveedor.");
     }

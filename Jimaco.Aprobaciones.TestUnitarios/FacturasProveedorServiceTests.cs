@@ -159,6 +159,22 @@ public class FacturasProveedorServiceTests
     }
 
     [Fact]
+    public async Task ElAdministradorVeLaBandejaYSusParametrosSinOtrosPermisos()
+    {
+        // 2026-12-07 producción: el admin no tenía Conciliación ni Contabiliza y no podía entrar a los parámetros.
+        var (db, s) = Crear();
+        db.Usuarios.Add(new Usuario { Id = 5, Nombre = "Administrador", Email = "admin@x.com", PasswordHash = "x" });
+        db.UsuarioRoles.Add(new UsuarioRol { UsuarioId = 5, RolId = AppDbContext.RolAdminId });
+        if (!db.Roles.Any(r => r.Id == AppDbContext.RolAdminId))
+            db.Roles.Add(new Rol { Id = AppDbContext.RolAdminId, Nombre = "Admin", Activo = true });
+        db.SaveChanges();
+
+        Assert.NotNull(await s.ObtenerBandejaAsync(Hoy.AddDays(-30), Hoy, 5));
+        Assert.Equal(1000m, (await s.ObtenerConfiguracionAsync(5)).ToleranciaPesos);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => s.AprobarAsync(new CrearFacturasCompraDto([new AprobacionFacturaProveedorDto(10)]), 5));
+    }
+
+    [Fact]
     public async Task SinPermisoOApagado_NoSeAprueba()
     {
         var (_, s) = Crear();
