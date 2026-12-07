@@ -28,7 +28,8 @@ public class WorldOfficeConciliacionReader(string connectionString)
 
     private record RenglonRemisionRow(int IdAsientoContable, int Renglon, int IdInventario, string? Codigo, string? Descripcion,
         decimal? Cantidad, decimal? ValorUnitario, decimal? Iva, string? Bodega, string? Unidad, decimal? NumeroOc,
-        int? IdFcj, decimal? NumeroFcj, string? CuentaInventario, string? CuentaIva, int? FormaPagoOc);
+        int? IdFcj, decimal? NumeroFcj, string? CuentaInventario, string? CuentaIva, int? FormaPagoOc,
+        decimal? CantidadOc, decimal? ValorUnitarioOc);
 
     private record RenglonRow(int IdAsientoContable, string? Codigo, string? Descripcion, decimal? Cantidad,
         decimal? ValorUnitario, decimal? Iva);
@@ -206,12 +207,14 @@ public class WorldOfficeConciliacionReader(string connectionString)
                 fc.Numero                  AS NumeroFcj,
                 cta.CuentaInventario,
                 cta.CuentaIva,
-                oc.IdFormaDePago           AS FormaPagoOc
+                oc.IdFormaDePago           AS FormaPagoOc,
+                oc.Cantidad                AS CantidadOc,
+                oc.MontoMonetarioUnitario  AS ValorUnitarioOc
             FROM CCA_M_Inventarios m
             JOIN [CuentasContables - Asientos] a ON a.IdAsientoContable = m.IdAsientoContable
             LEFT JOIN Inventarios inv ON inv.IdInventario = m.IdInventario
             OUTER APPLY (
-                SELECT TOP 1 ao.DocumentoNúmero AS Numero, ao.IdFormaDePago
+                SELECT TOP 1 ao.DocumentoNúmero AS Numero, ao.IdFormaDePago, mo.Cantidad, mo.MontoMonetarioUnitario
                 FROM [Documentos Cruces] dc
                 JOIN CCA_M_Inventarios mo ON mo.Renglón = dc.DocOrigen
                 JOIN [CuentasContables - Asientos] ao ON ao.IdAsientoContable = mo.IdAsientoContable AND ao.prefijo = 'OC'
@@ -271,7 +274,9 @@ public class WorldOfficeConciliacionReader(string connectionString)
                         r.NumeroOc is null ? null : (int)r.NumeroOc,
                         r.IdFcj,
                         r.NumeroFcj is null ? null : (int)r.NumeroFcj,
-                        r.FormaPagoOc))
+                        r.FormaPagoOc,
+                        r.CantidadOc,
+                        r.ValorUnitarioOc))
                     .ToList()))
             .ToList();
     }

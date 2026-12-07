@@ -21,7 +21,9 @@ public record RemisionProveedorRenglonEntradaDto(
     int? NumeroOrdenCompra,
     int? IdAsientoFacturaCompra,
     int? NumeroFacturaCompra,
-    int? FormaPagoOrdenCompra = null);
+    int? FormaPagoOrdenCompra = null,
+    decimal? CantidadOrdenCompra = null,
+    decimal? ValorUnitarioOrdenCompra = null);
 
 public record RemisionProveedorEntradaDto(
     int IdAsientoContable,
@@ -71,7 +73,11 @@ public record FacturaAutomaticaDto(
     ResultadoComparacion? Comparacion,
     IReadOnlyList<string> DiferenciasComparacion,
     // Si la propuesta habría quedado "Lista para crear" (en las registradas: lo que habría hecho el sistema solo).
-    bool? PropuestaSegura = null);
+    bool? PropuestaSegura = null,
+    // Tercer lado del cruce: lo recibido valorado a precio de la OC y su diferencia con la remisión.
+    decimal? ValorSegunOrdenCompra = null,
+    decimal? DiferenciaOrdenCompra = null,
+    bool? CuadraOrdenCompra = null);
 
 public record RemisionSinFacturaDto(
     int Numero,
@@ -112,7 +118,19 @@ public record RenglonRemisionDto(
     decimal Base,
     decimal PorcentajeIva,
     string? CuentaInventario,
-    int? NumeroOrdenCompra);
+    int? NumeroOrdenCompra,
+    decimal? CantidadOrdenCompra = null,
+    decimal? ValorUnitarioOrdenCompra = null);
+
+/// <summary>Una OC del cruce: su valor en WO y lo que esta factura recibe de ella, a precio de la OC.</summary>
+public record OrdenCompraCruceDto(
+    int Numero,
+    DateOnly? Fecha,
+    string? Emisor,
+    decimal? Subtotal,
+    decimal? Iva,
+    decimal RecibidoEnEstaFactura,
+    decimal RecibidoAPrecioOc);
 
 public record RemisionDetalleDto(
     int Numero,
@@ -141,7 +159,8 @@ public record DetalleFacturaAutomaticaDto(
     IReadOnlyList<RemisionDetalleDto> Remisiones,
     FcjPropuesta? Propuesta,
     RetencionesXmlDto RetencionesXml,
-    FacturaCompraRegistradaDto? FacturaCompra);
+    FacturaCompraRegistradaDto? FacturaCompra,
+    IReadOnlyList<OrdenCompraCruceDto>? OrdenesCompra = null);
 
 public record ConfiguracionFacturasProveedorDto(
     decimal ToleranciaPesos,

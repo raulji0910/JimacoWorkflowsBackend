@@ -107,6 +107,14 @@ public class RemisionProveedorWorldOfficeRenglon
     /// <summary>IdFormaDePago de esa OC en WO (1 contado, 2 crédito).</summary>
     public int? FormaPagoOrdenCompra { get; set; }
 
+    /// <summary>Cantidad pedida en el renglón de la OC que este renglón cruza (cruce exacto de WO, no por código).</summary>
+    [Column(TypeName = "decimal(18,4)")]
+    public decimal? CantidadOrdenCompra { get; set; }
+
+    /// <summary>Precio unitario de ese renglón de la OC.</summary>
+    [Column(TypeName = "decimal(18,4)")]
+    public decimal? ValorUnitarioOrdenCompra { get; set; }
+
     /// <summary>La FCJ que ya facturó este renglón (null = pendiente de facturar).</summary>
     public int? IdAsientoFacturaCompra { get; set; }
 

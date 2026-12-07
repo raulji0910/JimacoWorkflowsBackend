@@ -72,6 +72,8 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 IdAsientoFacturaCompra = x.IdAsientoFacturaCompra,
                 NumeroFacturaCompra = x.NumeroFacturaCompra,
                 FormaPagoOrdenCompra = x.FormaPagoOrdenCompra,
+                CantidadOrdenCompra = x.CantidadOrdenCompra,
+                ValorUnitarioOrdenCompra = x.ValorUnitarioOrdenCompra is null ? null : Math.Round(x.ValorUnitarioOrdenCompra.Value, 4),
             }).OrderBy(x => x.IdRenglonWO).ToList();
             var renglonesCambiaron = !MismosRenglones(r.Renglones, renglones);
             if (renglonesCambiaron)
@@ -172,8 +174,24 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             .Select(r => new RemisionDetalleDto(r.Numero, r.Fecha, calculo.Elaboro.GetValueOrDefault(r.IdAsientoContable),
                 MotorFacturasProveedor.Subtotal(r), MotorFacturasProveedor.Iva(r),
                 r.Renglones.Select(x => new RenglonRemisionDto(x.Codigo, x.Descripcion, x.Cantidad, x.ValorUnitario, x.Base,
-                    x.PorcentajeIva, x.CuentaInventario, x.NumeroOrdenCompra)).ToList()))
+                    x.PorcentajeIva, x.CuentaInventario, x.NumeroOrdenCompra, x.CantidadOrdenCompra, x.ValorUnitarioOrdenCompra)).ToList()))
             .ToList();
+
+        // Las OC del cruce: valor en WO (copia de la conciliación) y lo que esta factura recibe de cada una.
+        var renglonesConOc = resultado.Remisiones.SelectMany(r => r.Renglones).Where(x => x.NumeroOrdenCompra is not null).ToList();
+        var numerosOc = renglonesConOc.Select(x => x.NumeroOrdenCompra!.Value).Distinct().ToList();
+        var ocs = await db.OrdenesCompraWorldOffice.AsNoTracking()
+            .Where(o => !o.Anulada && numerosOc.Contains(o.Numero))
+            .ToListAsync(ct);
+        var ordenesCompra = numerosOc.Order().Select(n =>
+        {
+            var oc = ocs.FirstOrDefault(o => o.Numero == n && LectorFacturaElectronica.NormalizarNit(o.NitProveedor) == LectorFacturaElectronica.NormalizarNit(factura.NitEmisor))
+                     ?? ocs.FirstOrDefault(o => o.Numero == n);
+            var suyos = renglonesConOc.Where(x => x.NumeroOrdenCompra == n).ToList();
+            return new OrdenCompraCruceDto(n, oc?.Fecha, oc?.Emisor, oc?.Subtotal, oc?.Iva,
+                suyos.Sum(x => x.Base),
+                Math.Round(suyos.Sum(x => x.Cantidad * (x.ValorUnitarioOrdenCompra ?? x.ValorUnitario)), 0, MidpointRounding.AwayFromZero));
+        }).ToList();
 
         var fcj = resultado.FacturaCompra;
         var fcjDto = fcj is null || !fcj.TieneDatosContables
@@ -182,7 +200,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 fcj.ValorCaja > 0, fcj.ValorCaja + fcj.ValorProveedores);
 
         return new DetalleFacturaAutomaticaDto(Map(resultado), renglonesXml, remisiones, resultado.Propuesta,
-            new RetencionesXmlDto(factura.ReteFuente, factura.ReteIca, factura.ReteIva), fcjDto);
+            new RetencionesXmlDto(factura.ReteFuente, factura.ReteIca, factura.ReteIva), fcjDto, ordenesCompra);
     }
 
     public async Task<ConfiguracionFacturasProveedorDto> ObtenerConfiguracionAsync(int usuarioId, CancellationToken ct = default)
@@ -289,7 +307,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 r.AplicaReteIca, r.TarifaIca, r.Anulada,
                 r.Renglones.OrderBy(x => x.IdRenglonWO).Select(x => new RenglonRemision(x.IdRenglonWO, x.Codigo, x.Descripcion,
                     x.Cantidad, x.ValorUnitario, x.PorcentajeIva, x.CuentaInventario, x.CuentaIva, x.NumeroOrdenCompra,
-                    x.IdAsientoFacturaCompra, x.FormaPagoOrdenCompra)).ToList())),
+                    x.IdAsientoFacturaCompra, x.FormaPagoOrdenCompra, x.CantidadOrdenCompra, x.ValorUnitarioOrdenCompra)).ToList())),
             fcjs,
             pagadasConCaja,
             reglas,
@@ -333,7 +351,10 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             r.FacturaCompra?.Numero,
             r.Comparacion?.Resultado,
             r.Comparacion?.Diferencias ?? [],
-            p?.RetencionesSeguras);
+            p?.RetencionesSeguras,
+            p?.ValorSegunOrdenCompra,
+            p?.DiferenciaOrdenCompra,
+            p?.CuadraOrdenCompra);
     }
 
     private static ConfiguracionFacturasProveedorDto MapConfiguracion(ConfiguracionFacturasProveedor c)
@@ -380,7 +401,9 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             p.First.NumeroOrdenCompra == p.Second.NumeroOrdenCompra &&
             p.First.IdAsientoFacturaCompra == p.Second.IdAsientoFacturaCompra &&
             p.First.NumeroFacturaCompra == p.Second.NumeroFacturaCompra &&
-            p.First.FormaPagoOrdenCompra == p.Second.FormaPagoOrdenCompra);
+            p.First.FormaPagoOrdenCompra == p.Second.FormaPagoOrdenCompra &&
+            p.First.CantidadOrdenCompra == p.Second.CantidadOrdenCompra &&
+            p.First.ValorUnitarioOrdenCompra == p.Second.ValorUnitarioOrdenCompra);
     }
 
     private static string? NullSiVacio(string? texto, int maximo)

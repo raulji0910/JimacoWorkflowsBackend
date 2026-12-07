@@ -2418,6 +2418,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<decimal>("Cantidad")
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<decimal?>("CantidadOrdenCompra")
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<string>("Codigo")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -2464,6 +2467,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .HasColumnType("nvarchar(50)");
 
                     b.Property<decimal>("ValorUnitario")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal?>("ValorUnitarioOrdenCompra")
                         .HasColumnType("decimal(18,4)");
 
                     b.HasKey("Id");

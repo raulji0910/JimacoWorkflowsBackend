@@ -28,9 +28,14 @@ public sealed record RenglonRemision(
     string? CuentaIva,
     int? NumeroOrdenCompra,
     int? IdAsientoFacturaCompra,
-    int? FormaPagoOrdenCompra = null)
+    int? FormaPagoOrdenCompra = null,
+    decimal? CantidadOrdenCompra = null,
+    decimal? ValorUnitarioOrdenCompra = null)
 {
     public decimal Base => Math.Round(Cantidad * ValorUnitario, 2, MidpointRounding.AwayFromZero);
+
+    /// <summary>Lo recibido valorado al precio de la OC (sin OC = al precio de la remisión).</summary>
+    public decimal BaseSegunOc => Math.Round(Cantidad * (ValorUnitarioOrdenCompra ?? ValorUnitario), 2, MidpointRounding.AwayFromZero);
 }
 
 public sealed record RemisionProveedor(
@@ -135,7 +140,11 @@ public sealed record FcjPropuesta(
     bool RetencionesSeguras,
     IReadOnlyList<string> Avisos,
     IReadOnlyList<LineaAsiento> Asiento,
-    string Nota);
+    string Nota,
+    // Tercer lado del cruce (OC ↔ remisión): lo recibido a precio de la OC, la diferencia con la remisión y si cuadra.
+    decimal ValorSegunOrdenCompra = 0m,
+    decimal DiferenciaOrdenCompra = 0m,
+    bool CuadraOrdenCompra = true);
 
 public sealed record ComparacionFcj(ResultadoComparacion Resultado, IReadOnlyList<string> Diferencias);
 
@@ -540,6 +549,31 @@ public static class MotorFacturasProveedor
             avisos.Add($"La factura trae ReteIVA de {Pesos(factura.ReteIva)}: el sistema no la calcula.");
         }
 
+        // ---- OC ↔ remisión: precio y cantidad de cada renglón contra su renglón de la OC (cruce de WO) ----
+        var sinOc = renglones.Where(r => r.NumeroOrdenCompra is null).ToList();
+        var valorSegunOc = Math.Round(renglones.Sum(r => r.BaseSegunOc), 0, MidpointRounding.AwayFromZero);
+        var diferenciaOc = baseTotal - valorSegunOc;
+        var cuadraOc = sinOc.Count == 0 && Math.Abs(diferenciaOc) <= reglas.ToleranciaPesos;
+        if (sinOc.Count > 0)
+            avisos.Add($"{sinOc.Count} renglón(es) de la remisión no cruzan con ninguna OC en WO.");
+        var precioDistinto = renglones
+            .Where(r => r.ValorUnitarioOrdenCompra is not null
+                        && Math.Abs(r.Cantidad * (r.ValorUnitario - r.ValorUnitarioOrdenCompra.Value)) > 1m)
+            .ToList();
+        if (Math.Abs(diferenciaOc) > reglas.ToleranciaPesos)
+        {
+            var ejemplos = string.Join("; ", precioDistinto.Take(3).Select(r =>
+                $"{r.Descripcion}: OC {Pesos(r.ValorUnitarioOrdenCompra!.Value)}, remisión {Pesos(r.ValorUnitario)}"));
+            avisos.Add($"La remisión vale {Pesos(Math.Abs(diferenciaOc))} {(diferenciaOc > 0 ? "más" : "menos")} que la OC a sus precios" +
+                       (ejemplos.Length > 0 ? $" ({ejemplos})." : "."));
+        }
+        var demasiado = renglones.Where(r => r.CantidadOrdenCompra is not null && r.Cantidad > r.CantidadOrdenCompra.Value).ToList();
+        if (demasiado.Count > 0)
+            avisos.Add("Se recibió más cantidad que la pedida en la OC: " +
+                       string.Join("; ", demasiado.Take(3).Select(r => $"{r.Descripcion} ({r.Cantidad:0.##} de {r.CantidadOrdenCompra:0.##})")) + ".");
+        if (!cuadraOc || demasiado.Count > 0)
+            seguras = false;
+
         // ---- Cuenta del crédito ----
         var ordenes = renglones.Where(r => r.NumeroOrdenCompra is not null).Select(r => r.NumeroOrdenCompra!.Value).Distinct().ToList();
         var conGiro = ordenes.Where(pagos.PagadasConCaja.Contains).ToList();
@@ -574,7 +608,7 @@ public static class MotorFacturasProveedor
         if (conGiro.Count > 0)
             avisos.Add($"La OC {string.Join(", ", conGiro)} se pagó con un giro de caja menor: va de contado a CAJA GENERAL.");
         return new FcjPropuesta(baseTotal, iva, reteFuente, tasa, cuentaRete, criterioRete, reteIca, tarifaIca, criterioIca,
-            contado, cuentaCredito, neto, seguras, avisos, asiento, nota);
+            contado, cuentaCredito, neto, seguras, avisos, asiento, nota, valorSegunOc, diferenciaOc, cuadraOc && demasiado.Count == 0);
     }
 
     private static string Pesos(decimal valor) => valor.ToString("$#,##0;-$#,##0", System.Globalization.CultureInfo.GetCultureInfo("es-CO"));

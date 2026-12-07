@@ -17,10 +17,13 @@ public class MotorFacturasProveedorTests
         => new(_siguienteId++, new FacturaElectronica($"cufe-{numero}", numero, "01", fecha ?? Hoy, nit, "FERRETERIA X", "900632353",
             subtotal, iva, subtotal + iva, referencia, [], reteFuente, reteIca, reteIva));
 
-    private static RemisionProveedor Rpj(int numero, decimal valor, int? oc = null, decimal porcentajeIva = 19m, DateOnly? fecha = null,
-        bool aplicaIca = false, decimal tarifaIca = 0m, int? facturadaPor = null, string nit = Nit, string? cuenta = "14350203")
+    // Por defecto la remisión cruza una OC con el mismo precio y cantidad (precioOc/cantidadOc para simular diferencias).
+    private static RemisionProveedor Rpj(int numero, decimal valor, int? oc = 20000, decimal porcentajeIva = 19m, DateOnly? fecha = null,
+        bool aplicaIca = false, decimal tarifaIca = 0m, int? facturadaPor = null, string nit = Nit, string? cuenta = "14350203",
+        decimal? precioOc = null, decimal cantidad = 1m, decimal? cantidadOc = null)
         => new(numero + 50000, numero, fecha ?? Hoy.AddDays(-2), nit, "FERRETERIA X", aplicaIca, tarifaIca, false,
-            [new RenglonRemision(numero * 10, "P1", "TORNILLO", 1m, valor, porcentajeIva, cuenta, porcentajeIva > 0 ? "24080201" : null, oc, facturadaPor)]);
+            [new RenglonRemision(numero * 10, "P1", "TORNILLO", cantidad, valor / cantidad, porcentajeIva, cuenta, porcentajeIva > 0 ? "24080201" : null,
+                oc, facturadaPor, null, oc is null ? null : cantidadOc ?? cantidad, oc is null ? null : precioOc ?? valor / cantidad)]);
 
     // Una FCJ vieja del proveedor (historial de retención).
     private static FacturaCompraRegistrada Historial(decimal baseValor, decimal reteFuente, int dias = 30, decimal tasa = 0.025m, string nit = Nit,
@@ -229,12 +232,49 @@ public class MotorFacturasProveedorTests
     }
 
     [Fact]
+    public void OcConOtroPrecio_QuedaParaRevisar_AunqueXmlYRemisionCuadren()
+    {
+        // XML = remisión = 100.000, pero la OC se pidió a 95.000: el tercer lado no cuadra.
+        var r = Procesar([Xml("FE1", 100_000m, 19_000m)], [Rpj(4001, 100_000m, precioOc: 95_000m)]).Facturas.Single();
+
+        Assert.Equal(EstadoFacturaAutomatica.RevisarRetenciones, r.Estado);
+        Assert.False(r.Propuesta!.CuadraOrdenCompra);
+        Assert.Equal(95_000m, r.Propuesta.ValorSegunOrdenCompra);
+        Assert.Equal(5_000m, r.Propuesta.DiferenciaOrdenCompra);
+        Assert.Contains(r.Propuesta.Avisos, a => a.Contains("más que la OC"));
+    }
+
+    [Fact]
+    public void OcConDiferenciaDentroDeLaTolerancia_Cuadra()
+    {
+        var r = Procesar([Xml("FE1", 100_000m, 19_000m)], [Rpj(4001, 100_000m, precioOc: 99_400m)]).Facturas.Single();
+        Assert.Equal(EstadoFacturaAutomatica.Lista, r.Estado);
+        Assert.True(r.Propuesta!.CuadraOrdenCompra);
+    }
+
+    [Fact]
+    public void MasCantidadQueLaPedida_QuedaParaRevisar()
+    {
+        var r = Procesar([Xml("FE1", 100_000m, 19_000m)], [Rpj(4001, 100_000m, cantidad: 10m, cantidadOc: 8m)]).Facturas.Single();
+        Assert.Equal(EstadoFacturaAutomatica.RevisarRetenciones, r.Estado);
+        Assert.Contains(r.Propuesta!.Avisos, a => a.Contains("más cantidad que la pedida"));
+    }
+
+    [Fact]
+    public void RemisionSinOc_QuedaParaRevisar()
+    {
+        var r = Procesar([Xml("FE1", 100_000m, 19_000m)], [Rpj(4001, 100_000m, oc: null)]).Facturas.Single();
+        Assert.Equal(EstadoFacturaAutomatica.RevisarRetenciones, r.Estado);
+        Assert.Contains(r.Propuesta!.Avisos, a => a.Contains("no cruzan con ninguna OC"));
+    }
+
+    [Fact]
     public void IvaPorTarifa_SeRedondeaAlPeso_Y5PorCientoVaASuCuenta()
     {
         var rpj = new RemisionProveedor(1, 4001, Hoy, Nit, "X", false, 0m, false,
         [
-            new RenglonRemision(1, "A", "A", 3m, 10_333.33m, 19m, "14350203", "24080201", null, null),
-            new RenglonRemision(2, "B", "B", 1m, 50_000m, 5m, "14350602", "24080221", null, null),
+            new RenglonRemision(1, "A", "A", 3m, 10_333.33m, 19m, "14350203", "24080201", 20000, null, null, 3m, 10_333.33m),
+            new RenglonRemision(2, "B", "B", 1m, 50_000m, 5m, "14350602", "24080221", 20000, null, null, 1m, 50_000m),
         ]);
         var r = Procesar([Xml("FE1", 80_999.99m, 8_390m)], [rpj]).Facturas.Single();
 
