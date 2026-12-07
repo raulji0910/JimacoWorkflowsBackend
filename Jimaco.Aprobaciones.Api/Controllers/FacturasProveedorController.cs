@@ -37,6 +37,14 @@ public class FacturasProveedorController(IFacturasProveedorService servicio, Tim
         return detalle is null ? NotFound(new { mensaje = "Factura no encontrada." }) : Ok(detalle);
     }
 
+    /// <summary>Detalle de una RPJ sin factura (OC ↔ remisión, y facturas del proveedor sin cruzar).</summary>
+    [HttpGet("remisiones/{idAsientoContable:int}")]
+    public async Task<ActionResult<DetalleRemisionSinFacturaDto>> DetalleRemision(int idAsientoContable, CancellationToken ct)
+    {
+        var detalle = await servicio.ObtenerDetalleRemisionAsync(idAsientoContable, UsuarioActualId, ct);
+        return detalle is null ? NotFound(new { mensaje = "La remisión ya no está pendiente." }) : Ok(detalle);
+    }
+
     /// <summary>Fase 2: Contabilidad aprueba y el Sincronizador graba la FCJ en WO.</summary>
     [HttpPost("aprobar")]
     public async Task<ActionResult<CrearFacturasCompraResultadoDto>> Aprobar(CrearFacturasCompraDto dto, CancellationToken ct)

@@ -97,7 +97,20 @@ public record RemisionSinFacturaDto(
     decimal Iva,
     IReadOnlyList<int> OrdenesCompra,
     int Dias,
-    string? Elaboro);
+    string? Elaboro,
+    int IdAsientoContable = 0);
+
+/// <summary>
+/// Detalle de una RPJ sin factura (2026-12-07): la OC, la remisión renglón por renglón contra la OC y las facturas del
+/// proveedor que llegaron pero no se cruzaron (a veces la factura sí llegó, con otro valor).
+/// </summary>
+public record DetalleRemisionSinFacturaDto(
+    RemisionSinFacturaDto Remision,
+    RemisionDetalleDto Detalle,
+    IReadOnlyList<OrdenCompraCruceDto> OrdenesCompra,
+    decimal ValorSegunOrdenCompra,
+    bool CuadraOrdenCompra,
+    IReadOnlyList<FacturaAutomaticaDto> FacturasDelProveedor);
 
 public record ResumenFacturasAutomaticasDto(
     int Listas,

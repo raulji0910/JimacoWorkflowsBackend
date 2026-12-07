@@ -135,7 +135,8 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 r.Subtotal, r.Iva,
                 r.Remision.Renglones.Where(x => x.NumeroOrdenCompra is not null).Select(x => x.NumeroOrdenCompra!.Value).Distinct().Order().ToList(),
                 hoy.DayNumber - r.Remision.Fecha.DayNumber,
-                calculo.Elaboro.GetValueOrDefault(r.Remision.IdAsientoContable)))
+                calculo.Elaboro.GetValueOrDefault(r.Remision.IdAsientoContable),
+                r.Remision.IdAsientoContable))
             .OrderBy(r => r.Fecha).ThenBy(r => r.Numero)
             .ToList();
 
@@ -182,21 +183,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                     x.PorcentajeIva, x.CuentaInventario, x.NumeroOrdenCompra, x.CantidadOrdenCompra, x.ValorUnitarioOrdenCompra)).ToList()))
             .ToList();
 
-        // Las OC del cruce: valor en WO (copia de la conciliación) y lo que esta factura recibe de cada una.
-        var renglonesConOc = resultado.Remisiones.SelectMany(r => r.Renglones).Where(x => x.NumeroOrdenCompra is not null).ToList();
-        var numerosOc = renglonesConOc.Select(x => x.NumeroOrdenCompra!.Value).Distinct().ToList();
-        var ocs = await db.OrdenesCompraWorldOffice.AsNoTracking()
-            .Where(o => !o.Anulada && numerosOc.Contains(o.Numero))
-            .ToListAsync(ct);
-        var ordenesCompra = numerosOc.Order().Select(n =>
-        {
-            var oc = ocs.FirstOrDefault(o => o.Numero == n && LectorFacturaElectronica.NormalizarNit(o.NitProveedor) == LectorFacturaElectronica.NormalizarNit(factura.NitEmisor))
-                     ?? ocs.FirstOrDefault(o => o.Numero == n);
-            var suyos = renglonesConOc.Where(x => x.NumeroOrdenCompra == n).ToList();
-            return new OrdenCompraCruceDto(n, oc?.Fecha, oc?.Emisor, oc?.Subtotal, oc?.Iva,
-                suyos.Sum(x => x.Base),
-                Math.Round(suyos.Sum(x => x.Cantidad * (x.ValorUnitarioOrdenCompra ?? x.ValorUnitario)), 0, MidpointRounding.AwayFromZero));
-        }).ToList();
+        var ordenesCompra = await OrdenesDelCruceAsync(resultado.Remisiones, factura.NitEmisor, ct);
 
         var fcj = resultado.FacturaCompra;
         var fcjDto = fcj is null || !fcj.TieneDatosContables
@@ -206,6 +193,63 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
 
         return new DetalleFacturaAutomaticaDto(Map(resultado, calculo.Creaciones.GetValueOrDefault(facturaId)), renglonesXml, remisiones, resultado.Propuesta,
             new RetencionesXmlDto(factura.ReteFuente, factura.ReteIca, factura.ReteIva), fcjDto, ordenesCompra);
+    }
+
+    /// <summary>Detalle de una RPJ que sigue sin factura (clic en "RPJ sin factura").</summary>
+    public async Task<DetalleRemisionSinFacturaDto?> ObtenerDetalleRemisionAsync(int idAsientoContable, int usuarioId, CancellationToken ct = default)
+    {
+        await ExigirPermisoAsync(usuarioId, ct);
+        var calculo = await CalcularAsync(ct);
+        var sinFactura = calculo.Resultado.RemisionesSinFactura.FirstOrDefault(r => r.Remision.IdAsientoContable == idAsientoContable);
+        if (sinFactura is null) return null;
+
+        var r = sinFactura.Remision;
+        var hoy = ConciliacionService.HoyColombia(reloj);
+        var elaboro = calculo.Elaboro.GetValueOrDefault(r.IdAsientoContable);
+        var resumen = new RemisionSinFacturaDto(r.Numero, r.Fecha, r.NitProveedor, r.NombreProveedor, sinFactura.Subtotal, sinFactura.Iva,
+            r.Renglones.Where(x => x.NumeroOrdenCompra is not null).Select(x => x.NumeroOrdenCompra!.Value).Distinct().Order().ToList(),
+            hoy.DayNumber - r.Fecha.DayNumber, elaboro, r.IdAsientoContable);
+        var detalle = new RemisionDetalleDto(r.Numero, r.Fecha, elaboro, sinFactura.Subtotal, sinFactura.Iva,
+            r.Renglones.Select(x => new RenglonRemisionDto(x.Codigo, x.Descripcion, x.Cantidad, x.ValorUnitario, x.Base,
+                x.PorcentajeIva, x.CuentaInventario, x.NumeroOrdenCompra, x.CantidadOrdenCompra, x.ValorUnitarioOrdenCompra)).ToList());
+        var ordenesCompra = await OrdenesDelCruceAsync([r], r.NitProveedor, ct);
+        var segunOc = Math.Round(r.Renglones.Sum(x => x.BaseSegunOc), 0, MidpointRounding.AwayFromZero);
+        var cuadraOc = r.Renglones.All(x => x.NumeroOrdenCompra is not null)
+                       && Math.Abs(Math.Round(sinFactura.Subtotal, 0, MidpointRounding.AwayFromZero) - segunOc) <= calculo.Configuracion.ToleranciaPesos
+                       && r.Renglones.All(x => x.CantidadOrdenCompra is null || x.Cantidad <= x.CantidadOrdenCompra);
+
+        // Facturas del mismo proveedor que llegaron y no se cruzaron con ninguna remisión (±90 días).
+        var nit = LectorFacturaElectronica.NormalizarNit(r.NitProveedor);
+        var delProveedor = calculo.Resultado.Facturas
+            .Where(f => LectorFacturaElectronica.NormalizarNit(f.Xml.Factura.NitEmisor) == nit
+                        && f.Estado is EstadoFacturaAutomatica.Diferencia or EstadoFacturaAutomatica.FaltaRemision or EstadoFacturaAutomatica.Manual
+                        && Math.Abs(f.Xml.Factura.FechaEmision.DayNumber - r.Fecha.DayNumber) <= 90)
+            .OrderBy(f => Math.Abs(f.Xml.Factura.Subtotal - sinFactura.Subtotal))
+            .Take(10)
+            .Select(f => Map(f, calculo.Creaciones.GetValueOrDefault(f.Xml.FacturaId)))
+            .ToList();
+
+        return new DetalleRemisionSinFacturaDto(resumen, detalle, ordenesCompra, segunOc, cuadraOc, delProveedor);
+    }
+
+    /// <summary>Las OC de los renglones: su valor en WO (copia de la conciliación) y lo que se recibe de cada una.</summary>
+    private async Task<List<OrdenCompraCruceDto>> OrdenesDelCruceAsync(IEnumerable<RemisionProveedor> remisiones, string nitProveedor, CancellationToken ct)
+    {
+        var renglonesConOc = remisiones.SelectMany(r => r.Renglones).Where(x => x.NumeroOrdenCompra is not null).ToList();
+        var numerosOc = renglonesConOc.Select(x => x.NumeroOrdenCompra!.Value).Distinct().ToList();
+        var ocs = await db.OrdenesCompraWorldOffice.AsNoTracking()
+            .Where(o => !o.Anulada && numerosOc.Contains(o.Numero))
+            .ToListAsync(ct);
+        var nit = LectorFacturaElectronica.NormalizarNit(nitProveedor);
+        return numerosOc.Order().Select(n =>
+        {
+            var oc = ocs.FirstOrDefault(o => o.Numero == n && LectorFacturaElectronica.NormalizarNit(o.NitProveedor) == nit)
+                     ?? ocs.FirstOrDefault(o => o.Numero == n);
+            var suyos = renglonesConOc.Where(x => x.NumeroOrdenCompra == n).ToList();
+            return new OrdenCompraCruceDto(n, oc?.Fecha, oc?.Emisor, oc?.Subtotal, oc?.Iva,
+                suyos.Sum(x => x.Base),
+                Math.Round(suyos.Sum(x => x.Cantidad * (x.ValorUnitarioOrdenCompra ?? x.ValorUnitario)), 0, MidpointRounding.AwayFromZero));
+        }).ToList();
     }
 
     public async Task<ConfiguracionFacturasProveedorDto> ObtenerConfiguracionAsync(int usuarioId, CancellationToken ct = default)

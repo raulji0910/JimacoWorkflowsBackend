@@ -12,6 +12,7 @@ public interface IFacturasProveedorService
     // Pantalla (Rol.PuedeVerConciliacion; la configuración la cambia solo el administrador).
     Task<BandejaFacturasProveedorDto> ObtenerBandejaAsync(DateOnly desde, DateOnly hasta, int usuarioId, CancellationToken ct = default);
     Task<DetalleFacturaAutomaticaDto?> ObtenerDetalleAsync(int facturaId, int usuarioId, CancellationToken ct = default);
+    Task<DetalleRemisionSinFacturaDto?> ObtenerDetalleRemisionAsync(int idAsientoContable, int usuarioId, CancellationToken ct = default);
     Task<ConfiguracionFacturasProveedorDto> ObtenerConfiguracionAsync(int usuarioId, CancellationToken ct = default);
     Task<ConfiguracionFacturasProveedorDto> ActualizarConfiguracionAsync(ActualizarConfiguracionFacturasProveedorDto dto, int usuarioId, CancellationToken ct = default);
 
