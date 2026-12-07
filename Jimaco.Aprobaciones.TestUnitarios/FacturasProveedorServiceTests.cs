@@ -100,6 +100,20 @@ public class FacturasProveedorServiceTests
     }
 
     [Fact]
+    public async Task SoloConPermisoDeAprobar_VeLaBandeja()
+    {
+        // 2026-12-07: el rol "Contabilidad Facturas Proveedor" de QA solo tenía "Contabiliza facturas de proveedor".
+        var (db, s) = Crear();
+        db.Roles.Add(new Rol { Id = 902, Nombre = "Solo aprueba", Activo = true, PuedeContabilizarFacturasProveedor = true });
+        db.Usuarios.Add(new Usuario { Id = 3, Nombre = "Contabilidad", Email = "k@x.com", PasswordHash = "x" });
+        db.UsuarioRoles.Add(new UsuarioRol { UsuarioId = 3, RolId = 902 });
+        db.SaveChanges();
+
+        var bandeja = await s.ObtenerBandejaAsync(Hoy.AddDays(-30), Hoy, 3);
+        Assert.NotEmpty(bandeja.Facturas);
+    }
+
+    [Fact]
     public async Task SinPermisoOApagado_NoSeAprueba()
     {
         var (_, s) = Crear();
