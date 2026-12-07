@@ -105,7 +105,12 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
     /// </summary>
     public async Task<CargaArchivosResultadoDto> CargarArchivosAsync(IReadOnlyList<ArchivoCargado> archivos, int usuarioId, CancellationToken ct = default)
     {
-        await ExigirPermisoAsync(usuarioId, ct);
+        // 2026-12-07: también quien aprueba facturas de proveedor (botón en esa pantalla). Misma tabla, se deduplica por CUFE.
+        var puedeCargar = await db.UsuarioRoles
+            .Where(ur => ur.UsuarioId == usuarioId && ur.Usuario.Activo)
+            .AnyAsync(ur => ur.Rol.Activo && (ur.Rol.PuedeVerConciliacion || ur.Rol.PuedeContabilizarFacturasProveedor), ct);
+        if (!puedeCargar)
+            throw new UnauthorizedAccessException("No tenés permiso para cargar facturas de la DIAN.");
 
         var xmls = new List<FacturaXmlEntradaDto>();
         var avisos = new List<string>();

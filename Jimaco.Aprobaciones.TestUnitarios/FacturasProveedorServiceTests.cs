@@ -114,6 +114,26 @@ public class FacturasProveedorServiceTests
     }
 
     [Fact]
+    public async Task QuienApruebaPuedeCargarZipDian_YLoRepetidoNoSeDuplica()
+    {
+        var (db, _) = Crear();
+        db.Roles.Add(new Rol { Id = 903, Nombre = "Solo aprueba", Activo = true, PuedeContabilizarFacturasProveedor = true });
+        db.Usuarios.Add(new Usuario { Id = 4, Nombre = "Contabilidad", Email = "z@x.com", PasswordHash = "x" });
+        db.UsuarioRoles.Add(new UsuarioRol { UsuarioId = 4, RolId = 903 });
+        db.SaveChanges();
+        var conciliacion = new ConciliacionService(db, new TiempoFijo());
+        Stream Xml() => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(LectorFacturaElectronicaTests.Invoice(numero: "FEZ9", descuentoGlobal: null)));
+
+        var primera = await conciliacion.CargarArchivosAsync([new ArchivoCargado("fez9.xml", Xml())], 4);
+        var segunda = await conciliacion.CargarArchivosAsync([new ArchivoCargado("fez9.xml", Xml())], 4);
+
+        Assert.Equal(1, primera.Nuevas);
+        Assert.Equal((0, 1), (segunda.Nuevas, segunda.Duplicadas));
+        Assert.Equal(1, db.FacturasProveedor.Count(f => f.Numero == "FEZ9"));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => conciliacion.CargarArchivosAsync([], 99));
+    }
+
+    [Fact]
     public async Task SinPermisoOApagado_NoSeAprueba()
     {
         var (_, s) = Crear();
