@@ -306,6 +306,14 @@ public class JimacoAprobacionesClient(HttpClient http, string email, string pass
     public Task<SincronizacionFacturasCompraResultadoDto> SincronizarFacturasCompraConciliacionAsync(SincronizacionFacturasCompraEntradaDto entrada, CancellationToken ct = default) =>
         PostarAsync<SincronizacionFacturasCompraResultadoDto>("api/sincronizacion/conciliacion/facturas-compra", entrada, ct);
 
+    // ---- Facturas de proveedor automáticas (2026-12-04): remisiones de proveedor (RPJ) ----
+
+    public Task<SincronizacionRemisionesResultadoDto> SincronizarRemisionesProveedorAsync(IReadOnlyList<RemisionProveedorEntradaDto> remisiones, CancellationToken ct = default) =>
+        PostarAsync<SincronizacionRemisionesResultadoDto>("api/sincronizacion/conciliacion/remisiones-proveedor", remisiones, ct);
+
+    public Task<DepuracionRemisionesResultadoDto> DepurarRemisionesProveedorAsync(DepuracionRemisionesEntradaDto entrada, CancellationToken ct = default) =>
+        PostarAsync<DepuracionRemisionesResultadoDto>("api/sincronizacion/conciliacion/remisiones-proveedor/depurar", entrada, ct);
+
     // ---- Catálogo de WO para crear documentos desde el portal (2026-11-25, modo --documentos) ----
 
     public async Task<EstadoCatalogoWODto> ObtenerEstadoCatalogoWOAsync(CancellationToken ct = default)

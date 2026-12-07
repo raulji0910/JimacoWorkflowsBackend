@@ -14,7 +14,11 @@ public sealed record FacturaElectronica(
     decimal Iva,
     decimal Total,
     string? ReferenciaOrden,
-    IReadOnlyList<RenglonFacturaElectronica> Renglones)
+    IReadOnlyList<RenglonFacturaElectronica> Renglones,
+    // Retenciones que el proveedor ya descontó (cac:WithholdingTaxTotal). Casi nunca vienen.
+    decimal ReteFuente = 0m,
+    decimal ReteIca = 0m,
+    decimal ReteIva = 0m)
 {
     public bool EsFactura => TipoDocumento is "01" or "02" or "03" or "04";
 

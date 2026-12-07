@@ -7,6 +7,8 @@ namespace Jimaco.Aprobaciones.Sincronizador;
 /// <summary>
 /// Modo <c>--conciliacion</c> (2026-11-24): sube a la Api lo que necesita la conciliación de facturas
 /// de proveedor — OC y FCJ de World Office + los XML del correo facturacion@jimaco.com.co — y sale.
+/// Desde 2026-12-04 sube también las remisiones de proveedor (RPJ) y el asiento de cada FCJ, para las
+/// facturas de proveedor automáticas (solo lectura: nada de esto escribe en WO).
 /// Corre como una instalación y Tarea Programada APARTE del Sincronizador de aprobaciones (decisión
 /// del usuario): si esto se demora o falla, las aprobaciones no se enteran; y su appsettings.Local.json
 /// solo lleva el login de LECTURA de WO, el usuario de servicio y la clave de facturacion@.
@@ -115,7 +117,34 @@ public static class ConciliacionRunner
             Log($"ERROR sincronizando facturas de compra: {ex.Message}");
         }
 
-        if (!cargaInicialHecha && okOrdenes && okFacturasCompra)
+        // ---- Fase 2b: remisiones de proveedor (RPJ), para las facturas automáticas ----
+        var okRemisiones = false;
+        try
+        {
+            var prefijo = config["Conciliacion:PrefijoRemisionProveedor"] ?? "RPJ";
+            var remisiones = await lector.ObtenerRemisionesProveedorAsync(prefijo, desde);
+            int nuevas = 0, actualizadas = 0;
+            foreach (var lote in remisiones.Chunk(300))
+            {
+                var r = await api.SincronizarRemisionesProveedorAsync(lote);
+                nuevas += r.Nuevas;
+                actualizadas += r.Actualizadas;
+            }
+            // Solo después de subir todo: las de la ventana que ya no existen en WO se borran.
+            var depuradas = await api.DepurarRemisionesProveedorAsync(
+                new DepuracionRemisionesEntradaDto(desde, remisiones.Select(r => r.IdAsientoContable).ToList()));
+            var pendientes = remisiones.Count(r => !r.Anulada && r.Renglones.Any(x => x.IdAsientoFacturaCompra is null));
+            Log($"{remisiones.Count} {prefijo} leídas ({pendientes} con renglones sin facturar): " +
+                $"{nuevas} nuevas, {actualizadas} actualizadas, {depuradas.Eliminadas} eliminadas.");
+            okRemisiones = true;
+        }
+        catch (Exception ex)
+        {
+            huboError = true;
+            Log($"ERROR sincronizando remisiones de proveedor: {ex.Message}");
+        }
+
+        if (!cargaInicialHecha && okOrdenes && okFacturasCompra && okRemisiones)
             File.WriteAllText(rutaMarcaInicial, JsonSerializer.Serialize(new MarcaCargaInicial(fechaInicial, DateTime.Now)));
 
         // ---- Fase 3: XML del correo de facturación ----

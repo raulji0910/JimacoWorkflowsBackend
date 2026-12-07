@@ -21,7 +21,7 @@ namespace Jimaco.Aprobaciones.Api.Controllers;
 public class SincronizacionController(IInstanciaDocumentoService instanciaService, IHojaAlistamientoService hojaAlistamientoService,
     ICuentasPorPagarService cuentasPorPagarService, IConfiguracionCuentasPorPagarService configuracionCuentasPorPagarService,
     IConciliacionService conciliacionService, ICatalogoWOService catalogoWOService, ICotizacionService cotizacionService,
-    IConfiguracionDocumentosWOService configuracionDocumentosWOService) : ControllerBase, IActionFilter
+    IConfiguracionDocumentosWOService configuracionDocumentosWOService, IFacturasProveedorService facturasProveedorService) : ControllerBase, IActionFilter
 {
     /// <summary>
     /// Lo único que puede usar un Sincronizador que NO es el de Jimaco (2026-11-13): aprobaciones de OC
@@ -203,6 +203,20 @@ public class SincronizacionController(IInstanciaDocumentoService instanciaServic
     public async Task<ActionResult<SincronizacionFacturasCompraResultadoDto>> SincronizarFacturasCompraConciliacion(
         [FromBody] SincronizacionFacturasCompraEntradaDto entrada, CancellationToken ct) =>
         Ok(await conciliacionService.SincronizarFacturasCompraAsync(entrada, ct));
+
+    /// <summary>Remisiones de proveedor (RPJ) de WO con renglones, en lotes (facturas automáticas, 2026-12-04).</summary>
+    [HttpPost("conciliacion/remisiones-proveedor")]
+    [RequestSizeLimit(50_000_000)]
+    public async Task<ActionResult<SincronizacionRemisionesResultadoDto>> SincronizarRemisionesProveedor(
+        [FromBody] IReadOnlyList<RemisionProveedorEntradaDto> remisiones, CancellationToken ct) =>
+        Ok(await facturasProveedorService.SincronizarRemisionesAsync(remisiones, ct));
+
+    /// <summary>Después de los lotes: borra las RPJ de la ventana que ya no existen en WO.</summary>
+    [HttpPost("conciliacion/remisiones-proveedor/depurar")]
+    [RequestSizeLimit(50_000_000)]
+    public async Task<ActionResult<DepuracionRemisionesResultadoDto>> DepurarRemisionesProveedor(
+        [FromBody] DepuracionRemisionesEntradaDto entrada, CancellationToken ct) =>
+        Ok(await facturasProveedorService.DepurarRemisionesAsync(entrada, ct));
 
     // ---- Catálogo de WO para crear documentos desde el portal (2026-11-25) — modo --documentos ----
     // Solo Jimaco por ahora (no está en PermitidosOtrasEmpresas).

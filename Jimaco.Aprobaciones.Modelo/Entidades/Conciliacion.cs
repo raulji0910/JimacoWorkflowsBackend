@@ -51,6 +51,19 @@ public class FacturaProveedor
     [Column(TypeName = "decimal(18,2)")]
     public decimal Total { get; set; }
 
+    /// <summary>
+    /// Retenciones que el proveedor ya descontó en el XML (cac:WithholdingTaxTotal: 06 renta, 07 ICA,
+    /// 05 IVA). Solo ~23 % de los XML las traen: Jimaco las aplica como retenedor (2026-12-04).
+    /// </summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ReteFuente { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ReteIca { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ReteIva { get; set; }
+
     /// <summary>cac:OrderReference tal cual vino (ej. "OC_1275"); la mayoría de proveedores no lo manda.</summary>
     [MaxLength(100)]
     public string? ReferenciaOrden { get; set; }
@@ -202,6 +215,44 @@ public class FacturaCompraWorldOffice
     public bool Anulada { get; set; }
 
     public DateTime FechaSincronizacion { get; set; }
+
+    // ---- Asiento contable de la FCJ (2026-12-04, facturas de proveedor automáticas) ----
+    // Lo que de verdad grabó Contabilidad: sirve de historial de retenciones por proveedor y para
+    // comparar contra lo que propone el sistema. Null en las filas que subió un Sincronizador viejo.
+
+    /// <summary>1 contado, 2 crédito (IdFormaDePago del encabezado). Null = sin datos contables todavía.</summary>
+    public int? FormaPago { get; set; }
+
+    /// <summary>Débitos a inventario/gasto (la base de las retenciones).</summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal Base { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal Iva { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ReteFuente { get; set; }
+
+    /// <summary>PorcRet del renglón de retención en la fuente (0.025 = 2,5 %).</summary>
+    [Column(TypeName = "decimal(9,6)")]
+    public decimal TasaReteFuente { get; set; }
+
+    [MaxLength(20)]
+    public string? CuentaReteFuente { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ReteIca { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ReteIva { get; set; }
+
+    /// <summary>Crédito a CAJA GENERAL (1105…): la OC se pagó en efectivo.</summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ValorCaja { get; set; }
+
+    /// <summary>Crédito a proveedores (2205… / 2335…).</summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ValorProveedores { get; set; }
 }
 
 public enum TipoObservacionOrden
@@ -286,4 +337,7 @@ public class SincronizacionConciliacion
     /// arrancar la Api se releen los XML guardados y se corrigen Subtotal/IVA/Total, una sola vez.
     /// </summary>
     public int VersionLecturaXml { get; set; }
+
+    /// <summary>Última vez que el Sincronizador subió las remisiones de proveedor (RPJ).</summary>
+    public DateTime? UltimaSincronizacionRemisiones { get; set; }
 }

@@ -639,6 +639,59 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         });
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.ConfiguracionFacturasProveedor", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ActualizadoPor")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("CrearEnWorldOffice")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("FechaActualizacion")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PrefijoFacturaCompra")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("TarifaReteFuente")
+                        .HasColumnType("decimal(9,4)");
+
+                    b.Property<decimal>("ToleranciaPesos")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("UmbralReteFuenteUvt")
+                        .HasColumnType("decimal(9,2)");
+
+                    b.Property<decimal>("UmbralReteIcaUvt")
+                        .HasColumnType("decimal(9,2)");
+
+                    b.Property<decimal>("ValorUvt")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ConfiguracionFacturasProveedor");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CrearEnWorldOffice = false,
+                            PrefijoFacturaCompra = "FCJ-2",
+                            TarifaReteFuente = 2.5m,
+                            ToleranciaPesos = 1000m,
+                            UmbralReteFuenteUvt = 10m,
+                            UmbralReteIcaUvt = 27m,
+                            ValorUvt = 52374m
+                        });
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.Cotizacion", b =>
                 {
                     b.Property<int>("Id")
@@ -1018,6 +1071,13 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<bool>("Anulada")
                         .HasColumnType("bit");
 
+                    b.Property<decimal>("Base")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("CuentaReteFuente")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("DocumentoExterno")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -1028,8 +1088,14 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<DateTime>("FechaSincronizacion")
                         .HasColumnType("datetime2");
 
+                    b.Property<int?>("FormaPago")
+                        .HasColumnType("int");
+
                     b.Property<int>("IdAsientoContable")
                         .HasColumnType("int");
+
+                    b.Property<decimal>("Iva")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("NitProveedor")
                         .IsRequired()
@@ -1047,6 +1113,24 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<string>("ReferenciaOrdenes")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("ReteFuente")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ReteIca")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ReteIva")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("TasaReteFuente")
+                        .HasColumnType("decimal(9,6)");
+
+                    b.Property<decimal>("ValorCaja")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ValorProveedores")
+                        .HasColumnType("decimal(18,2)");
 
                     b.HasKey("Id");
 
@@ -1172,6 +1256,15 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<string>("ReferenciaOrden")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("ReteFuente")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ReteIca")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ReteIva")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("Subtotal")
                         .HasColumnType("decimal(18,2)");
@@ -2245,6 +2338,143 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.ToTable("RelacionesPago");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RemisionProveedorWorldOffice", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Anulada")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("AplicaReteIca")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Elaboro")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateOnly>("Fecha")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("FechaSincronizacion")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("IdAsientoContable")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("IdPropiedadRetencion")
+                        .HasColumnType("int");
+
+                    b.Property<int>("IdTerceroProveedor")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NitProveedor")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("NombreProveedor")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("Numero")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Referencia")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("TarifaIca")
+                        .HasColumnType("decimal(9,6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Fecha");
+
+                    b.HasIndex("IdAsientoContable")
+                        .IsUnique();
+
+                    b.HasIndex("NitProveedor");
+
+                    b.ToTable("RemisionesProveedorWorldOffice");
+                });
+
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RemisionProveedorWorldOfficeRenglon", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Bodega")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<decimal>("Cantidad")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("Codigo")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("CuentaInventario")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("CuentaIva")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int?>("FormaPagoOrdenCompra")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("IdAsientoFacturaCompra")
+                        .HasColumnType("int");
+
+                    b.Property<int>("IdInventario")
+                        .HasColumnType("int");
+
+                    b.Property<int>("IdRenglonWO")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NumeroFacturaCompra")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NumeroOrdenCompra")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("PorcentajeIva")
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<int>("RemisionProveedorWorldOfficeId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Unidad")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<decimal>("ValorUnitario")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IdAsientoFacturaCompra");
+
+                    b.HasIndex("RemisionProveedorWorldOfficeId");
+
+                    b.ToTable("RemisionProveedorWorldOfficeRenglones");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RemisionRenglon", b =>
                 {
                     b.Property<int>("Id")
@@ -2545,6 +2775,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("UltimaSincronizacionOrdenes")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("UltimaSincronizacionRemisiones")
                         .HasColumnType("datetime2");
 
                     b.Property<int>("VersionLecturaXml")
@@ -4057,6 +4290,17 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Navigation("Rol");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RemisionProveedorWorldOfficeRenglon", b =>
+                {
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.RemisionProveedorWorldOffice", "RemisionProveedorWorldOffice")
+                        .WithMany("Renglones")
+                        .HasForeignKey("RemisionProveedorWorldOfficeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RemisionProveedorWorldOffice");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RemisionRenglon", b =>
                 {
                     b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.RenglonDocumentoVinculado", "RenglonDocumentoVinculado")
@@ -4217,6 +4461,11 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RelacionPago", b =>
                 {
                     b.Navigation("Pagos");
+                });
+
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RemisionProveedorWorldOffice", b =>
+                {
+                    b.Navigation("Renglones");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RenglonDocumentoVinculado", b =>

@@ -51,6 +51,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ObservacionOrdenCompra> ObservacionesOrdenCompra => Set<ObservacionOrdenCompra>();
     public DbSet<ObservacionFacturaProveedor> ObservacionesFacturaProveedor => Set<ObservacionFacturaProveedor>();
     public DbSet<SincronizacionConciliacion> SincronizacionConciliacion => Set<SincronizacionConciliacion>();
+    public DbSet<RemisionProveedorWorldOffice> RemisionesProveedorWorldOffice => Set<RemisionProveedorWorldOffice>();
+    public DbSet<RemisionProveedorWorldOfficeRenglon> RemisionProveedorWorldOfficeRenglones => Set<RemisionProveedorWorldOfficeRenglon>();
+    public DbSet<ConfiguracionFacturasProveedor> ConfiguracionFacturasProveedor => Set<ConfiguracionFacturasProveedor>();
     public DbSet<TipoGiro> TiposGiro => Set<TipoGiro>();
     public DbSet<ConfiguracionCuentasPorPagar> ConfiguracionesCuentasPorPagar => Set<ConfiguracionCuentasPorPagar>();
     public DbSet<TerceroWO> TercerosWO => Set<TerceroWO>();
@@ -546,6 +549,33 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.Property(s => s.Id).ValueGeneratedNever();
             e.Property(s => s.UltimaSincronizacionOrdenes).HasConversion(ConversorFechaUtcNullable);
+            e.Property(s => s.UltimaSincronizacionRemisiones).HasConversion(ConversorFechaUtcNullable);
+        });
+
+        // ---- Facturas de proveedor automáticas (2026-12-04) ----
+
+        modelBuilder.Entity<RemisionProveedorWorldOffice>(e =>
+        {
+            e.HasIndex(r => r.IdAsientoContable).IsUnique();
+            e.HasIndex(r => r.Fecha);
+            e.HasIndex(r => r.NitProveedor);
+            e.Property(r => r.FechaSincronizacion).HasConversion(ConversorFechaUtc);
+        });
+
+        modelBuilder.Entity<RemisionProveedorWorldOfficeRenglon>(e =>
+        {
+            e.HasIndex(r => r.IdAsientoFacturaCompra);
+            e.HasOne(r => r.RemisionProveedorWorldOffice)
+                .WithMany(x => x.Renglones)
+                .HasForeignKey(r => r.RemisionProveedorWorldOfficeId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ConfiguracionFacturasProveedor>(e =>
+        {
+            e.Property(c => c.Id).ValueGeneratedNever();
+            e.Property(c => c.FechaActualizacion).HasConversion(ConversorFechaUtcNullable);
+            e.HasData(new ConfiguracionFacturasProveedor { Id = 1 });
         });
 
         // ---- Catálogo de WO (2026-11-25): espejo de lectura, las llaves son los Id de WO ----

@@ -134,6 +134,29 @@ public class LectorFacturaElectronicaTests
     }
 
     [Fact]
+    public void LeerXml_RetencionesDelDocumento_SeLeenPorEsquema()
+    {
+        // Facturas automáticas (2026-12-04): 06 ReteRenta, 07 ReteICA, 05 ReteIVA (cac:WithholdingTaxTotal del documento).
+        const string retenciones = """
+             <cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="COP">2500.00</cbc:TaxAmount>
+               <cac:TaxSubtotal><cac:TaxCategory><cac:TaxScheme><cbc:ID>06</cbc:ID><cbc:Name>ReteRenta</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>
+             </cac:WithholdingTaxTotal>
+             <cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="COP">1104.00</cbc:TaxAmount>
+               <cac:TaxSubtotal><cac:TaxCategory><cac:TaxScheme><cbc:ID>07</cbc:ID><cbc:Name>ReteICA</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>
+             </cac:WithholdingTaxTotal>
+             <cac:LegalMonetaryTotal>
+           """;
+        var xml = Invoice(descuentoGlobal: null).Replace("<cac:LegalMonetaryTotal>", retenciones);
+
+        var factura = LectorFacturaElectronica.LeerXml(xml)!;
+
+        Assert.Equal(2500m, factura.ReteFuente);
+        Assert.Equal(1104m, factura.ReteIca);
+        Assert.Equal(0m, factura.ReteIva);
+        Assert.Equal(0m, LectorFacturaElectronica.LeerXml(Invoice())!.ReteFuente);
+    }
+
+    [Fact]
     public void LeerXml_DocumentoQueNoEsFactura_DevuelveNull()
     {
         const string acuse = """<ApplicationResponse xmlns="urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2" />""";

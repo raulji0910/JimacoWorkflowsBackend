@@ -29,9 +29,10 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
     /// <summary>
     /// Versión de la lectura del XML (ver SincronizacionConciliacion.VersionLecturaXml). 2 = 2026-11-24:
     /// el subtotal deja de ser TaxExclusiveAmount (base gravable: 0 en facturas sin IVA) y pasa a ser el
-    /// valor de los renglones, salvo descuento global antes del IVA.
+    /// valor de los renglones, salvo descuento global antes del IVA. 3 = 2026-12-04: se leen también las
+    /// retenciones que trae el XML (facturas de proveedor automáticas).
     /// </summary>
-    public const int VersionLecturaXml = 2;
+    public const int VersionLecturaXml = 3;
 
     // ======================== Mantenimiento ========================
 
@@ -59,11 +60,15 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
                 var leida = LectorFacturaElectronica.LeerXml(XmlComprimido.Descomprimir(factura.XmlGzip));
                 if (leida is null)
                     continue;
-                if (factura.Subtotal != leida.Subtotal || factura.Iva != leida.Iva || factura.Total != leida.Total)
+                if (factura.Subtotal != leida.Subtotal || factura.Iva != leida.Iva || factura.Total != leida.Total
+                    || factura.ReteFuente != leida.ReteFuente || factura.ReteIca != leida.ReteIca || factura.ReteIva != leida.ReteIva)
                 {
                     factura.Subtotal = leida.Subtotal;
                     factura.Iva = leida.Iva;
                     factura.Total = leida.Total;
+                    factura.ReteFuente = leida.ReteFuente;
+                    factura.ReteIca = leida.ReteIca;
+                    factura.ReteIva = leida.ReteIva;
                     cambiadas++;
                 }
             }
@@ -193,6 +198,9 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
                 Subtotal = leida.Subtotal,
                 Iva = leida.Iva,
                 Total = leida.Total,
+                ReteFuente = leida.ReteFuente,
+                ReteIca = leida.ReteIca,
+                ReteIva = leida.ReteIva,
                 ReferenciaOrden = leida.ReferenciaOrden is null ? null : Truncar(leida.ReferenciaOrden, 100),
                 XmlGzip = XmlComprimido.Comprimir(entrada.Xml),
                 NombreArchivo = entrada.NombreArchivo is null ? null : Truncar(entrada.NombreArchivo, 300),
@@ -325,6 +333,19 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
             fc.DocumentoExterno = string.IsNullOrWhiteSpace(e.DocumentoExterno) ? null : Truncar(e.DocumentoExterno.Trim(), 100);
             fc.ReferenciaOrdenes = string.IsNullOrWhiteSpace(e.ReferenciaOrdenes) ? null : Truncar(e.ReferenciaOrdenes.Trim(), 200);
             fc.Anulada = e.Anulada;
+            if (e.Contable is { } c)
+            {
+                fc.FormaPago = c.FormaPago;
+                fc.Base = c.Base;
+                fc.Iva = c.Iva;
+                fc.ReteFuente = c.ReteFuente;
+                fc.TasaReteFuente = c.TasaReteFuente;
+                fc.CuentaReteFuente = string.IsNullOrWhiteSpace(c.CuentaReteFuente) ? null : Truncar(c.CuentaReteFuente.Trim(), 20);
+                fc.ReteIca = c.ReteIca;
+                fc.ReteIva = c.ReteIva;
+                fc.ValorCaja = c.ValorCaja;
+                fc.ValorProveedores = c.ValorProveedores;
+            }
             if (fc.Id == 0)
             {
                 fc.FechaSincronizacion = ahora;

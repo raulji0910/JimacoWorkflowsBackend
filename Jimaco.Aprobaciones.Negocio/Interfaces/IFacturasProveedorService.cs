@@ -1,0 +1,17 @@
+using Jimaco.Aprobaciones.Negocio.DTOs;
+
+namespace Jimaco.Aprobaciones.Negocio.Interfaces;
+
+/// <summary>Facturas de proveedor automáticas (XML ↔ RPJ ↔ OC → FCJ propuesta) — ver FacturasProveedorService.</summary>
+public interface IFacturasProveedorService
+{
+    // Sincronizador (usuario de servicio).
+    Task<SincronizacionRemisionesResultadoDto> SincronizarRemisionesAsync(IReadOnlyList<RemisionProveedorEntradaDto> remisiones, CancellationToken ct = default);
+    Task<DepuracionRemisionesResultadoDto> DepurarRemisionesAsync(DepuracionRemisionesEntradaDto entrada, CancellationToken ct = default);
+
+    // Pantalla (Rol.PuedeVerConciliacion; la configuración la cambia solo el administrador).
+    Task<BandejaFacturasProveedorDto> ObtenerBandejaAsync(DateOnly desde, DateOnly hasta, int usuarioId, CancellationToken ct = default);
+    Task<DetalleFacturaAutomaticaDto?> ObtenerDetalleAsync(int facturaId, int usuarioId, CancellationToken ct = default);
+    Task<ConfiguracionFacturasProveedorDto> ObtenerConfiguracionAsync(int usuarioId, CancellationToken ct = default);
+    Task<ConfiguracionFacturasProveedorDto> ActualizarConfiguracionAsync(ActualizarConfiguracionFacturasProveedorDto dto, int usuarioId, CancellationToken ct = default);
+}

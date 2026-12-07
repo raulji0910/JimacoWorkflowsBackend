@@ -55,7 +55,22 @@ public record FacturaCompraEntradaDto(
     string NombreProveedor,
     string? DocumentoExterno,
     string? ReferenciaOrdenes,
-    bool Anulada);
+    bool Anulada,
+    // Asiento contable de la FCJ (2026-12-04, facturas automáticas). Null = Sincronizador viejo: no se toca.
+    DatosContablesFacturaCompraDto? Contable = null);
+
+/// <summary>Resumen del asiento de una FCJ de WO: lo que de verdad grabó Contabilidad.</summary>
+public record DatosContablesFacturaCompraDto(
+    int FormaPago,
+    decimal Base,
+    decimal Iva,
+    decimal ReteFuente,
+    decimal TasaReteFuente,
+    string? CuentaReteFuente,
+    decimal ReteIca,
+    decimal ReteIva,
+    decimal ValorCaja,
+    decimal ValorProveedores);
 
 public record SincronizacionFacturasCompraEntradaDto(DateOnly Desde, IReadOnlyList<FacturaCompraEntradaDto> Facturas);
 

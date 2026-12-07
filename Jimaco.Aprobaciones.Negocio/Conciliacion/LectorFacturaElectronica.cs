@@ -81,8 +81,17 @@ public static class LectorFacturaElectronica
             ReferenciaOrden: Texto(doc.Element(Cac + "OrderReference")?.Element(Cbc + "ID")),
             Renglones: doc.Elements().Where(e => e.Name.LocalName is "InvoiceLine" or "CreditNoteLine" or "DebitNoteLine")
                 .Select(MapearRenglon)
-                .ToList());
+                .ToList(),
+            ReteFuente: Retencion(doc, "06"),
+            ReteIca: Retencion(doc, "07"),
+            ReteIva: Retencion(doc, "05"));
     }
+
+    // Retenciones del documento (no las de los renglones): esquema DIAN 06 ReteRenta, 07 ReteICA, 05 ReteIVA.
+    private static decimal Retencion(XElement doc, string esquema)
+        => doc.Elements(Cac + "WithholdingTaxTotal")
+            .Where(t => t.Descendants(Cac + "TaxScheme").Elements(Cbc + "ID").Any(id => id.Value.Trim() == esquema))
+            .Sum(t => Numero(t.Element(Cbc + "TaxAmount")));
 
     /// <summary>
     /// Subtotal de los productos antes de IVA (2026-11-24). En la DIAN, <c>TaxExclusiveAmount</c> es la

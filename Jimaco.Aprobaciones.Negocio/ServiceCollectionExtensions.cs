@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ICuentasPorPagarService, CuentasPorPagarService>();
         services.AddScoped<IPagosService, PagosService>();
         services.AddScoped<IConciliacionService, ConciliacionService>();
+        services.AddScoped<IFacturasProveedorService, FacturasProveedorService>();
         services.AddScoped<ICatalogoWOService, CatalogoWOService>();
         services.AddScoped<ICotizacionService, CotizacionService>();
         services.AddScoped<ICajaService, CajaService>();
