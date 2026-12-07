@@ -250,6 +250,22 @@ public static class DocumentosRunner
         var writer = new FacturaCompraWriter(conexionEscritura,
             string.IsNullOrWhiteSpace(config["Documentos:NomPc"]) ? "APROBACIONES" : config["Documentos:NomPc"]!.Trim(),
             string.IsNullOrWhiteSpace(config["Documentos:ColumnaMarcaFacturaCompra"]) ? "Personalizado8" : config["Documentos:ColumnaMarcaFacturaCompra"]!.Trim());
+        foreach (var prefijo in pendientes.Pendientes.Select(p => p.Prefijo.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (await writer.PrefijoHabilitadoAsync(prefijo)) continue;
+            }
+            catch (Exception ex)
+            {
+                log($"ERROR revisando el prefijo {prefijo} en World Office: {ex.Message}");
+                return false;
+            }
+            log($"El prefijo '{prefijo}' no está habilitado para \"Compra remisionada\" (CREM) en World Office — habilitarlo en la configuración de prefijos de WO. " +
+                $"No se crea ninguna factura; las {pendientes.Pendientes.Count} aprobada(s) siguen en cola.");
+            return false;
+        }
+
         foreach (var pendiente in pendientes.Pendientes)
         {
             var etiqueta = $"Factura {pendiente.Datos.NumeroFactura} (aprobación #{pendiente.CreacionId})";

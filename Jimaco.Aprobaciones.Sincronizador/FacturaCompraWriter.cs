@@ -46,6 +46,23 @@ public class FacturaCompraWriter(string connectionString, string nomPc, string c
 
     public static string Marca(int creacionId) => $"APROBACIONES FCJ #{creacionId}";
 
+    /// <summary>
+    /// El prefijo tiene que estar habilitado para "Compra remisionada" (CREM) en la configuración de prefijos de WO
+    /// (CuentasContables_Asientos_Prefijos + _Detalle). Al 2026-12-07: FCJ sí (CREM, FC, NCPR); FCJ-2 solo para FC.
+    /// Sin esto WO no muestra el documento: no se graba nada y las aprobaciones esperan en cola.
+    /// </summary>
+    public async Task<bool> PrefijoHabilitadoAsync(string prefijo, CancellationToken ct = default)
+    {
+        await using var conexion = new SqlConnection(connectionString);
+        await conexion.OpenAsync(ct);
+        return await conexion.ExecuteScalarAsync<bool>(new CommandDefinition("""
+            SELECT CASE WHEN EXISTS (
+                SELECT 1 FROM CuentasContables_Asientos_Prefijos p
+                JOIN CuentasContables_Asientos_Prefijos_Detalle d ON d.IdPrefijo = p.IdPrefijo
+                WHERE p.Prefijo = @Prefijo AND d.IdCuentaContableDocumento = @Tipo) THEN 1 ELSE 0 END;
+            """, new { Prefijo = prefijo.Trim(), Tipo = TipoDocumento }, cancellationToken: ct));
+    }
+
     public async Task<CreacionFacturaCompraResultado> CrearAsync(PendienteFacturaCompraDto pendiente, CancellationToken ct = default)
     {
         if (!ColumnasPersonalizadas.Contains(columnaMarca) || columnaMarca == "Personalizado1")
