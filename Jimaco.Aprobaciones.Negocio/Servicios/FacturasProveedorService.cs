@@ -292,6 +292,12 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         config.PrefijoFacturaCompra = dto.PrefijoFacturaCompra.Trim().ToUpperInvariant();
         if (dto.CrearEnWorldOffice is { } crear)
             config.CrearEnWorldOffice = crear;
+        if (dto.FechaInicio is { } desde)
+        {
+            if (desde < new DateOnly(2026, 1, 1) || desde > ConciliacionService.HoyColombia(reloj))
+                throw new ArgumentException("La fecha de inicio debe estar entre el 1 de enero de 2026 y hoy.");
+            config.FechaInicio = desde;
+        }
         config.FechaActualizacion = reloj.GetUtcNow().UtcDateTime;
         config.ActualizadoPor = Truncar(usuario!.Nombre, 200);
         await db.SaveChangesAsync(ct);
@@ -494,11 +500,12 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         var reglas = new ReglasFacturasProveedor(config.ToleranciaPesos, config.ValorUvt, config.UmbralReteFuenteUvt,
             config.UmbralReteIcaUvt, config.TarifaReteFuente);
 
+        // Solo desde la fecha de inicio del módulo (Parámetros): facturas y remisiones anteriores no entran al cruce.
         var remisiones = await db.RemisionesProveedorWorldOffice.AsNoTracking()
             .Include(r => r.Renglones)
+            .Where(r => r.Fecha >= config.FechaInicio)
             .ToListAsync(ct);
-        var primera = remisiones.Count == 0 ? ConciliacionService.HoyColombia(reloj) : remisiones.Min(r => r.Fecha);
-        var desdeXml = primera.AddDays(-reglas.DiasDespues);
+        var desdeXml = config.FechaInicio;
 
         var facturas = await db.FacturasProveedor.AsNoTracking()
             .Where(f => f.FechaEmision >= desdeXml)
@@ -628,7 +635,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
 
     private static ConfiguracionFacturasProveedorDto MapConfiguracion(ConfiguracionFacturasProveedor c)
         => new(c.ToleranciaPesos, c.ValorUvt, c.UmbralReteFuenteUvt, c.UmbralReteIcaUvt, c.TarifaReteFuente,
-            c.PrefijoFacturaCompra, c.CrearEnWorldOffice, c.FechaActualizacion, c.ActualizadoPor);
+            c.PrefijoFacturaCompra, c.CrearEnWorldOffice, c.FechaActualizacion, c.ActualizadoPor, c.FechaInicio);
 
     private async Task MarcarSincronizacionAsync(DateTime ahora, CancellationToken ct)
     {

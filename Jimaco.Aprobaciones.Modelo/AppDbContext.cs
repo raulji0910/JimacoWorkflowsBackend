@@ -589,6 +589,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.Property(c => c.Id).ValueGeneratedNever();
             e.Property(c => c.FechaActualizacion).HasConversion(ConversorFechaUtcNullable);
+            e.Property(c => c.FechaInicio).HasDefaultValue(new DateOnly(2026, 11, 1));
             e.HasData(new ConfiguracionFacturasProveedor { Id = 1 });
         });
 

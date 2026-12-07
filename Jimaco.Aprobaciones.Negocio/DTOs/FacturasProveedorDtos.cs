@@ -195,7 +195,8 @@ public record ConfiguracionFacturasProveedorDto(
     string PrefijoFacturaCompra,
     bool CrearEnWorldOffice,
     DateTime? FechaActualizacion,
-    string? ActualizadoPor);
+    string? ActualizadoPor,
+    DateOnly? FechaInicio = null);
 
 public record ActualizarConfiguracionFacturasProveedorDto(
     decimal ToleranciaPesos,
@@ -205,7 +206,9 @@ public record ActualizarConfiguracionFacturasProveedorDto(
     decimal TarifaReteFuente,
     string PrefijoFacturaCompra,
     // Interruptor de la fase 2 (null = no se toca).
-    bool? CrearEnWorldOffice = null);
+    bool? CrearEnWorldOffice = null,
+    // Desde qué fecha toma facturas y remisiones (null = no se toca).
+    DateOnly? FechaInicio = null);
 
 // ---- Fase 2: aprobar y grabar la FCJ en WO (2026-12-07) ----
 

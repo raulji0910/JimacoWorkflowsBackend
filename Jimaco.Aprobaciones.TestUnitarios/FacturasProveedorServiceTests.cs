@@ -134,6 +134,31 @@ public class FacturasProveedorServiceTests
     }
 
     [Fact]
+    public async Task SoloEntraLoDesdeLaFechaDeInicio()
+    {
+        // 2026-12-07: el módulo solo toma noviembre y diciembre (FechaInicio = 1 de noviembre por defecto).
+        var (db, s) = Crear();
+        var vieja = Rpj(3900, 250_000m, 76000);
+        vieja.Fecha = new DateOnly(2026, 10, 20);
+        db.RemisionesProveedorWorldOffice.Add(vieja);
+        var xmlViejo = Xml(12, "FE-OCT", 250_000m);
+        xmlViejo.FechaEmision = new DateOnly(2026, 10, 21);
+        db.FacturasProveedor.Add(xmlViejo);
+        db.SaveChanges();
+
+        var bandeja = await s.ObtenerBandejaAsync(new DateOnly(2026, 9, 1), Hoy, Camilo);
+        Assert.DoesNotContain(bandeja.Facturas, f => f.Numero == "FE-OCT");
+        Assert.DoesNotContain(bandeja.RemisionesSinFactura, r => r.Numero == 3900);
+        Assert.Contains(bandeja.Facturas, f => f.Numero == "FE1");
+
+        // Moviendo la fecha de inicio a octubre, entran.
+        db.ConfiguracionFacturasProveedor.Single().FechaInicio = new DateOnly(2026, 10, 1);
+        db.SaveChanges();
+        bandeja = await s.ObtenerBandejaAsync(new DateOnly(2026, 9, 1), Hoy, Camilo);
+        Assert.Contains(bandeja.Facturas, f => f.Numero == "FE-OCT" && f.Estado == EstadoFacturaAutomatica.Lista);
+    }
+
+    [Fact]
     public async Task SinPermisoOApagado_NoSeAprueba()
     {
         var (_, s) = Crear();

@@ -654,6 +654,11 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<DateTime?>("FechaActualizacion")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateOnly>("FechaInicio")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("date")
+                        .HasDefaultValue(new DateOnly(2026, 11, 1));
+
                     b.Property<string>("PrefijoFacturaCompra")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -683,6 +688,7 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         {
                             Id = 1,
                             CrearEnWorldOffice = false,
+                            FechaInicio = new DateOnly(2026, 11, 1),
                             PrefijoFacturaCompra = "FCJ-2",
                             TarifaReteFuente = 2.5m,
                             ToleranciaPesos = 1000m,

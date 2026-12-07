@@ -192,6 +192,12 @@ public class ConfiguracionFacturasProveedor
 {
     public int Id { get; set; }
 
+    /// <summary>
+    /// Desde qué fecha toma el módulo facturas (XML) y remisiones (2026-12-07, pedido: solo noviembre y diciembre).
+    /// Lo anterior no aparece en las bandejas; las FCJ viejas solo sirven de historial de retenciones.
+    /// </summary>
+    public DateOnly FechaInicio { get; set; } = new(2026, 11, 1);
+
     /// <summary>Diferencia máxima (faltante o sobrante) entre XML y remisiones para darla por buena. Pedido: $1.000.</summary>
     [Column(TypeName = "decimal(18,2)")]
     public decimal ToleranciaPesos { get; set; } = 1000m;
