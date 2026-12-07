@@ -238,7 +238,12 @@ public static class DocumentosRunner
                 log($"Hay {pendientes.EnCola} factura(s) de compra aprobada(s), pero la creación en WO está APAGADA en la página (Facturas de proveedor → Parámetros).");
             return true;
         }
-        if (pendientes.Pendientes.Count == 0) return true;
+        if (pendientes.Pendientes.Count == 0)
+        {
+            log("Facturas de proveedor: creación encendida, ninguna factura aprobada esperando.");
+            return true;
+        }
+        log($"Facturas de proveedor: {pendientes.Pendientes.Count} aprobada(s) para crear en WO.");
 
         var conexionEscritura = config["WorldOffice:ConnectionStringEscritura"];
         if (string.IsNullOrWhiteSpace(conexionEscritura))
