@@ -284,6 +284,12 @@ public record CuentaGastoOpcionDto(int Id, string Nombre, string? Grupo, string 
 /// <summary>La cuenta escogida para el renglón de una tasa de IVA.</summary>
 public record RenglonGastoSeleccionDto(decimal PorcentajeIva, int? TipoGiroId);
 
+/// <summary>El IVA que el contador le pone a una línea del XML (Indice = posición de la línea, desde 0).</summary>
+public record CambioIvaLineaDto(int Indice, decimal PorcentajeIva);
+
+/// <summary>Una línea del XML en el diálogo: el IVA que trae y el que se usa (distinto si el contador lo cambió).</summary>
+public record LineaGastoDto(int Indice, string Descripcion, decimal Cantidad, decimal Subtotal, decimal? PorcentajeIvaXml, decimal PorcentajeIva);
+
 /// <summary>
 /// Una factura de gasto: forma de pago (1 contado, 2 crédito) y la cuenta de cada tasa de IVA. Revisada/ReteFuente/ReteIca
 /// como en las de remisión (solo al aprobar).
@@ -294,7 +300,8 @@ public record FacturaGastoSeleccionDto(
     IReadOnlyList<RenglonGastoSeleccionDto> Renglones,
     bool Revisada = false,
     decimal? ReteFuente = null,
-    decimal? ReteIca = null);
+    decimal? ReteIca = null,
+    IReadOnlyList<CambioIvaLineaDto>? CambiosIva = null);
 
 public record PrevisualizarGastosDto(IReadOnlyList<FacturaGastoSeleccionDto> Facturas);
 
@@ -317,7 +324,8 @@ public record FacturaGastoPrevisualizacionDto(
     IReadOnlyList<GrupoIvaGastoDto> Grupos,
     FcjPropuesta? Propuesta,
     string? Error,
-    string? TipoProveedor);
+    string? TipoProveedor,
+    IReadOnlyList<LineaGastoDto>? Lineas = null);
 
 /// <summary>La FCJ de gasto CONGELADA al aprobar: lo que graba el Sincronizador (FC sin cruces).</summary>
 public record FcjGastoCongeladaDto(

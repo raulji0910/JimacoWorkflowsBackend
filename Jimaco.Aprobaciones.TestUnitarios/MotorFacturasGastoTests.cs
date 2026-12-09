@@ -175,4 +175,36 @@ public class MotorFacturasGastoTests
         };
         Assert.Throws<InvalidOperationException>(() => Proponer(f, grupos, producto: sinCredito));
     }
+
+    [Fact]
+    public void CambioDeIvaPorLinea_RearmaLosRenglones_YQuedaPorRevisar()
+    {
+        var f = Xml(300_000m, 57_000m);
+        IReadOnlyList<LineaXmlGasto> lineas = [new("Servicio", 200_000m, 19m), new("Libro", 100_000m, 19m)];
+        var (cambiadas, modificado, errorCambio) = MotorFacturasGasto.AplicarCambiosIva(lineas, [(1, 0m)]);
+        Assert.Null(errorCambio);
+        Assert.True(modificado);
+
+        var (grupos, error) = MotorFacturasGasto.GruposIva(f, cambiadas, 1000m, ivaModificado: true);
+        Assert.Null(error);
+        Assert.Equal(2, grupos.Count);
+        Assert.Equal(38_000m, grupos.Single(g => g.PorcentajeIva == 19m).Iva);
+        Assert.Equal(0m, grupos.Single(g => g.PorcentajeIva == 0m).Iva);
+
+        var r = MotorFacturasGasto.Proponer(f, grupos, grupos.Select(g => new RenglonGastoElegido(g.PorcentajeIva, Producto(), "SERVICIO")).ToList(),
+            Proveedor(), false, [], new ReglasFacturasProveedor(), ivaModificado: true);
+        Assert.Equal(38_000m, r.Propuesta.Iva);
+        Assert.False(r.Propuesta.RetencionesSeguras);
+        Assert.Contains(r.Propuesta.Avisos, a => a.Contains("Cambiaste el IVA"));
+        Cuadra(r);
+    }
+
+    [Fact]
+    public void CambioDeIva_IgualAlXml_NoCuentaComoCambio_YTasaInvalida_DaError()
+    {
+        IReadOnlyList<LineaXmlGasto> lineas = [new("Servicio", 200_000m, 19m)];
+        Assert.False(MotorFacturasGasto.AplicarCambiosIva(lineas, [(0, 19m)]).Modificado);
+        Assert.NotNull(MotorFacturasGasto.AplicarCambiosIva(lineas, [(0, 8m)]).Error);
+        Assert.NotNull(MotorFacturasGasto.AplicarCambiosIva(lineas, [(3, 0m)]).Error);
+    }
 }

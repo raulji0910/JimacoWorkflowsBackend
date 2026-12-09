@@ -561,9 +561,9 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         var ids = seleccion.Select(s => s.FacturaId).Distinct().ToList();
         var lineas = (await db.FacturasProveedor.AsNoTracking()
                 .Where(f => ids.Contains(f.Id))
-                .Select(f => new { f.Id, Renglones = f.Renglones.OrderBy(r => r.Orden).Select(r => new { r.Descripcion, r.Subtotal, r.PorcentajeIva }).ToList() })
+                .Select(f => new { f.Id, Renglones = f.Renglones.OrderBy(r => r.Orden).ThenBy(r => r.Id).Select(r => new { r.Descripcion, r.Cantidad, r.Subtotal, r.PorcentajeIva }).ToList() })
                 .ToListAsync(ct))
-            .ToDictionary(f => f.Id, f => f.Renglones.Select(r => new LineaXmlGasto(r.Descripcion, r.Subtotal, r.PorcentajeIva)).ToList());
+            .ToDictionary(f => f.Id, f => f.Renglones);
 
         var cuentas = await CuentasGastoInternoAsync(ct);
         var porTipo = cuentas.ToDictionary(c => c.Tipo.Id);
@@ -594,8 +594,9 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 continue;
             }
             var f = r.Xml.Factura;
+            IReadOnlyList<LineaGastoDto>? lineasDto = null;
             FacturaGastoPrevisualizacionDto Vista(IReadOnlyList<GrupoIvaGastoDto> grupos, FcjPropuesta? propuesta, string? error, string? tipo) =>
-                new(s.FacturaId, f.Numero, f.FechaEmision, f.NitEmisor, f.NombreEmisor, f.Subtotal, f.Iva, f.Total, formaPago, grupos, propuesta, error, tipo);
+                new(s.FacturaId, f.Numero, f.FechaEmision, f.NitEmisor, f.NombreEmisor, f.Subtotal, f.Iva, f.Total, formaPago, grupos, propuesta, error, tipo, lineasDto);
 
             if (r.Estado != EstadoFacturaAutomatica.Manual)
             {
@@ -610,7 +611,19 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             }
 
             var nit = LectorFacturaElectronica.NormalizarNit(f.NitEmisor);
-            var (grupos, errorGrupos) = MotorFacturasGasto.GruposIva(f, lineas.GetValueOrDefault(s.FacturaId, []), reglas.ToleranciaPesos);
+            // Las líneas del XML con el IVA que el contador haya cambiado.
+            var delXml = lineas.GetValueOrDefault(s.FacturaId) ?? [];
+            var lineasXml = delXml.Select(l => new LineaXmlGasto(l.Descripcion, l.Subtotal, l.PorcentajeIva)).ToList();
+            var (lineasUsadas, ivaModificado, errorCambios) = MotorFacturasGasto.AplicarCambiosIva(lineasXml,
+                s.CambiosIva?.Select(c => (c.Indice, c.PorcentajeIva)).ToList());
+            lineasDto = delXml.Select((l, i) => new LineaGastoDto(i, l.Descripcion, l.Cantidad, l.Subtotal, l.PorcentajeIva,
+                Math.Round(lineasUsadas[i].PorcentajeIva ?? 0m, 2))).ToList();
+            if (errorCambios is not null)
+            {
+                salida.Add(new CalculoGasto(Vista([], null, errorCambios, null), s, null, []));
+                continue;
+            }
+            var (grupos, errorGrupos) = MotorFacturasGasto.GruposIva(f, lineasUsadas, reglas.ToleranciaPesos, ivaModificado);
             terceros.TryGetValue(nit, out var tercero);
             var tipoProveedor = tercero?.IdPropiedadRetencion is { } prop ? TiposProveedorWO.GetValueOrDefault(prop, $"Tipo {prop}") : null;
 
@@ -670,7 +683,7 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             try
             {
                 var propuesta = MotorFacturasGasto.Proponer(f, grupos, elegidos, proveedor, formaPago == MotorFacturasGasto.FormaPagoContado,
-                    historial[nit].ToList(), reglas);
+                    historial[nit].ToList(), reglas, ivaModificado);
                 salida.Add(new CalculoGasto(Vista(gruposDto, propuesta.Propuesta, null, tipoProveedor), s, proveedor, propuesta.Renglones));
             }
             catch (InvalidOperationException ex)

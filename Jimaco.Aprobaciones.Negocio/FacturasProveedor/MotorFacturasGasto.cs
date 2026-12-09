@@ -78,11 +78,39 @@ public static class MotorFacturasGasto
     private static readonly decimal[] TasasIva = [0m, 5m, 19m];
 
     /// <summary>
+    /// Las líneas del XML con el IVA que el contador cambió (por posición). Devuelve si quedó alguna distinta al XML,
+    /// o el error si un cambio no es válido.
+    /// </summary>
+    public static (IReadOnlyList<LineaXmlGasto> Lineas, bool Modificado, string? Error) AplicarCambiosIva(
+        IReadOnlyList<LineaXmlGasto> lineas, IReadOnlyList<(int Indice, decimal PorcentajeIva)>? cambios)
+    {
+        if (cambios is null || cambios.Count == 0)
+            return (lineas, false, null);
+        var resultado = lineas.ToList();
+        var modificado = false;
+        foreach (var (indice, tasa) in cambios)
+        {
+            if (indice < 0 || indice >= resultado.Count)
+                return (lineas, false, "La factura cambió: cerrá y volvé a abrir el diálogo.");
+            if (!TasasIva.Contains(tasa))
+                return (lineas, false, $"El IVA de una línea solo puede ser {string.Join(", ", TasasIva.Select(t => t.ToString("0.##")))} %.");
+            if (Math.Round(resultado[indice].PorcentajeIva ?? 0m, 2) == tasa)
+                continue;
+            resultado[indice] = resultado[indice] with { PorcentajeIva = tasa };
+            modificado = true;
+        }
+        return (resultado, modificado, null);
+    }
+
+    /// <summary>
     /// Los renglones de la FCJ: uno por cada tasa de IVA del XML. Base e IVA cuadran SIEMPRE con el XML (la
     /// diferencia de redondeo va al grupo más grande); si el XML no trae líneas, la tasa se deduce de IVA/subtotal.
     /// Devuelve el error si el XML no se puede repartir (líneas que no suman el subtotal, IVA que no corresponde).
+    /// Con <paramref name="ivaModificado"/> (el contador cambió el IVA de alguna línea) el IVA de cada renglón es
+    /// base × tasa y NO se cuadra con el del XML.
     /// </summary>
-    public static (IReadOnlyList<GrupoIvaGasto> Grupos, string? Error) GruposIva(FacturaElectronica factura, IReadOnlyList<LineaXmlGasto> lineas, decimal tolerancia)
+    public static (IReadOnlyList<GrupoIvaGasto> Grupos, string? Error) GruposIva(FacturaElectronica factura, IReadOnlyList<LineaXmlGasto> lineas, decimal tolerancia,
+        bool ivaModificado = false)
     {
         if (factura.Subtotal <= 0)
             return ([], "La factura no tiene subtotal.");
@@ -113,7 +141,7 @@ public static class MotorFacturasGasto
         var resultado = grupos
             .Select(g => new GrupoIvaGasto(g.Tasa, Math.Round(g.Base, 2), Math.Round(g.Base * g.Tasa / 100m, 0, MidpointRounding.AwayFromZero), g.Descripciones))
             .ToList();
-        var diferenciaIva = factura.Iva - resultado.Sum(g => g.Iva);
+        var diferenciaIva = ivaModificado ? 0m : factura.Iva - resultado.Sum(g => g.Iva);
         if (diferenciaIva != 0)
         {
             var conIva = resultado.Where(g => g.PorcentajeIva > 0).OrderByDescending(g => g.Base).FirstOrDefault();
@@ -138,7 +166,8 @@ public static class MotorFacturasGasto
         ProveedorGasto proveedor,
         bool contado,
         IReadOnlyList<FacturaCompraRegistrada> historialProveedor,
-        ReglasFacturasProveedor reglas)
+        ReglasFacturasProveedor reglas,
+        bool ivaModificado = false)
     {
         if (grupos.Count == 0)
             throw new InvalidOperationException("La factura no tiene renglones.");
@@ -309,6 +338,12 @@ public static class MotorFacturasGasto
         {
             seguras = false;
             avisos.Add($"La factura trae ReteIVA de {Pesos(factura.ReteIva)} y el cálculo da {Pesos(totalReteIva)}.");
+        }
+
+        if (ivaModificado)
+        {
+            seguras = false;
+            avisos.Add($"Cambiaste el IVA de líneas del XML: la FCJ queda con IVA de {Pesos(iva)} y la factura trae {Pesos(factura.Iva)}.");
         }
 
         // Otros impuestos del XML (impuesto al consumo, bolsas…) que no son IVA: el total a pagar no cuadraría.
