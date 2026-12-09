@@ -59,6 +59,40 @@ public class FacturasProveedorController(IFacturasProveedorService servicio, Tim
         }
     }
 
+    // ---- FCJ de gasto (2026-12-09): facturas de "Manuales" (proveedores sin remisión) ----
+
+    /// <summary>Las cuentas del selector (las del pago extraordinario) y si tienen producto de servicio en WO.</summary>
+    [HttpGet("gastos/cuentas")]
+    public async Task<ActionResult<IReadOnlyList<CuentaGastoOpcionDto>>> CuentasGasto(CancellationToken ct)
+        => Ok(await servicio.ListarCuentasGastoAsync(UsuarioActualId, ct));
+
+    /// <summary>La FCJ de gasto que saldría para cada factura con la cuenta y la forma de pago escogidas (sin grabar nada).</summary>
+    [HttpPost("gastos/previsualizar")]
+    public async Task<ActionResult<IReadOnlyList<FacturaGastoPrevisualizacionDto>>> PrevisualizarGastos(PrevisualizarGastosDto dto, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await servicio.PrevisualizarGastosAsync(dto, UsuarioActualId, ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { mensaje = ex.Message });
+        }
+    }
+
+    [HttpPost("gastos/aprobar")]
+    public async Task<ActionResult<CrearFacturasCompraResultadoDto>> AprobarGastos(PrevisualizarGastosDto dto, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await servicio.AprobarGastosAsync(dto, UsuarioActualId, ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { mensaje = ex.Message });
+        }
+    }
+
     [HttpPost("creaciones/{creacionId:int}/descartar")]
     public async Task<IActionResult> Descartar(int creacionId, CancellationToken ct)
     {

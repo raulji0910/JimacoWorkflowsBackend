@@ -20,6 +20,13 @@ public interface IFacturasProveedorService
     Task<CrearFacturasCompraResultadoDto> AprobarAsync(CrearFacturasCompraDto dto, int usuarioId, CancellationToken ct = default);
     Task DescartarCreacionAsync(int creacionId, int usuarioId, CancellationToken ct = default);
 
+    // FCJ de gasto (2026-12-09): facturas sin remisión (Manuales).
+    Task<IReadOnlyList<CuentaGastoOpcionDto>> ListarCuentasGastoAsync(int usuarioId, CancellationToken ct = default);
+    Task<IReadOnlyList<FacturaGastoPrevisualizacionDto>> PrevisualizarGastosAsync(PrevisualizarGastosDto dto, int usuarioId, CancellationToken ct = default);
+    Task<CrearFacturasCompraResultadoDto> AprobarGastosAsync(PrevisualizarGastosDto dto, int usuarioId, CancellationToken ct = default);
+    Task<NecesidadesCatalogoGastoDto> NecesidadesCatalogoGastoAsync(CancellationToken ct = default);
+    Task<CatalogoGastoResultadoDto> SincronizarCatalogoGastoAsync(CatalogoGastoEntradaDto entrada, CancellationToken ct = default);
+
     // Sincronizador --documentos.
     Task<PendientesFacturasCompraDto> ListarPendientesCreacionAsync(CancellationToken ct = default);
     Task ConfirmarCreadaAsync(int creacionId, FacturaCompraCreadaDto dto, CancellationToken ct = default);

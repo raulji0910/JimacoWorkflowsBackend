@@ -247,8 +247,91 @@ public record FcjCongeladaDto(
 
 public record PendienteFacturaCompraDto(int CreacionId, string Prefijo, FcjCongeladaDto Datos);
 
-public record PendientesFacturasCompraDto(bool CrearEnWorldOffice, int EnCola, IReadOnlyList<PendienteFacturaCompraDto> Pendientes);
+// Gastos va APARTE (2026-12-09): un Sincronizador viejo no lo conoce, lo ignora y no intenta grabar un gasto como CREM.
+public record PendientesFacturasCompraDto(bool CrearEnWorldOffice, int EnCola, IReadOnlyList<PendienteFacturaCompraDto> Pendientes,
+    IReadOnlyList<PendienteFacturaGastoDto>? Gastos = null);
 
 public record FacturaCompraCreadaDto(string Prefijo, decimal Numero, int IdAsientoContable);
 
 public record ErrorCreacionFacturaCompraDto(string Mensaje);
+
+// ---- FCJ de GASTO (2026-12-09): facturas sin remisión, FC con producto de servicio ----
+
+/// <summary>Lo que el Sincronizador necesita leer de WO: los códigos de las cuentas del selector y los NIT de los XML.</summary>
+public record NecesidadesCatalogoGastoDto(IReadOnlyList<string> Codigos, IReadOnlyList<string> Nits);
+
+public record ProductoGastoEntradaDto(int IdInventario, string Codigo, string Descripcion, string? Unidad, IReadOnlyList<CuentaContabilizacionGasto> Cuentas);
+
+public record TerceroProveedorEntradaDto(
+    int IdTercero,
+    string Nit,
+    string Nombre,
+    int? IdPropiedadRetencion,
+    bool AplicaReteIca,
+    decimal TarifaIca,
+    int Plazo,
+    int? IdDireccion,
+    IReadOnlyList<string> ProductosRecientes);
+
+/// <summary>Se reemplaza completo: productos de las cuentas del selector y proveedores de los XML.</summary>
+public record CatalogoGastoEntradaDto(IReadOnlyList<ProductoGastoEntradaDto> Productos, IReadOnlyList<TerceroProveedorEntradaDto> Terceros);
+
+public record CatalogoGastoResultadoDto(int Productos, int Terceros);
+
+/// <summary>Una cuenta del selector (TiposGiro) y si tiene producto de servicio en WO para poder grabarla.</summary>
+public record CuentaGastoOpcionDto(int Id, string Nombre, string? Grupo, string CodigoCuenta, string? CodigoProducto, bool Disponible);
+
+/// <summary>La cuenta escogida para el renglón de una tasa de IVA.</summary>
+public record RenglonGastoSeleccionDto(decimal PorcentajeIva, int? TipoGiroId);
+
+/// <summary>
+/// Una factura de gasto: forma de pago (1 contado, 2 crédito) y la cuenta de cada tasa de IVA. Revisada/ReteFuente/ReteIca
+/// como en las de remisión (solo al aprobar).
+/// </summary>
+public record FacturaGastoSeleccionDto(
+    int FacturaId,
+    int FormaPago,
+    IReadOnlyList<RenglonGastoSeleccionDto> Renglones,
+    bool Revisada = false,
+    decimal? ReteFuente = null,
+    decimal? ReteIca = null);
+
+public record PrevisualizarGastosDto(IReadOnlyList<FacturaGastoSeleccionDto> Facturas);
+
+/// <summary>Un grupo de IVA de la factura (un renglón de la FCJ), con la cuenta escogida o la sugerida.</summary>
+public record GrupoIvaGastoDto(decimal PorcentajeIva, decimal Base, decimal Iva, IReadOnlyList<string> Descripciones, int? TipoGiroId, bool Sugerida);
+
+/// <summary>
+/// La FCJ de gasto que saldría: Error = no se puede crear (con el motivo); Propuesta null mientras falte escoger cuentas.
+/// </summary>
+public record FacturaGastoPrevisualizacionDto(
+    int FacturaId,
+    string Numero,
+    DateOnly FechaEmision,
+    string NitProveedor,
+    string NombreProveedor,
+    decimal Subtotal,
+    decimal Iva,
+    decimal Total,
+    int FormaPago,
+    IReadOnlyList<GrupoIvaGastoDto> Grupos,
+    FcjPropuesta? Propuesta,
+    string? Error,
+    string? TipoProveedor);
+
+/// <summary>La FCJ de gasto CONGELADA al aprobar: lo que graba el Sincronizador (FC sin cruces).</summary>
+public record FcjGastoCongeladaDto(
+    int FacturaId,
+    DateOnly Fecha,
+    string NumeroFactura,
+    int IdTerceroProveedor,
+    string NitProveedor,
+    int? IdDireccionProveedor,
+    int PlazoProveedor,
+    int FormaPago,
+    int IdTerceroElabora,
+    string UsuarioWO,
+    IReadOnlyList<RenglonGasto> Renglones,
+    FcjPropuesta Propuesta);
+
+public record PendienteFacturaGastoDto(int CreacionId, string Prefijo, FcjGastoCongeladaDto Datos);

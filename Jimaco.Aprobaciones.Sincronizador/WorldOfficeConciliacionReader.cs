@@ -1,5 +1,6 @@
 using Dapper;
 using Jimaco.Aprobaciones.Negocio.DTOs;
+using Jimaco.Aprobaciones.Negocio.FacturasProveedor;
 using Microsoft.Data.SqlClient;
 
 namespace Jimaco.Aprobaciones.Sincronizador;
@@ -283,6 +284,98 @@ public class WorldOfficeConciliacionReader(string connectionString)
                 c.Plazo ?? 0,
                 c.IdDireccion))
             .ToList();
+    }
+
+    private record ProductoGastoRow(int IdInventario, string? Codigo, string? Descripcion, string? Unidad, int IdContabilizacion);
+    private record CuentaGastoRow(int IdContabilizacion, int FormaPago, int IdPropiedadRetencion, bool Debito, string? Cuenta, string? Nombre,
+        decimal? BaseMinima, decimal? Porcentaje);
+    private record TerceroGastoRow(int IdTercero, string? Identificacion, string? Nombre, string? Apellidos, int? IdPropiedadRetencion,
+        bool AplicaReteIca, decimal? TarifaIca, int? Plazo, int? IdDireccion);
+    private record ProductoRecienteRow(int IdTercero, string? Codigo, int N);
+
+    /// <summary>
+    /// FCJ de gasto (2026-12-09): los productos de SERVICIO de WO (IdInventarioClase 3, activos) con esos códigos y su
+    /// contabilización del documento FC (contado y crédito, todos los tipos de proveedor), con la base mínima y el
+    /// porcentaje de cada cuenta de retención (CCC_R_Tarifas); y la ficha tributaria de los proveedores de esos NIT con los
+    /// productos de servicio de sus FCJ de gasto del último año (el más usado primero).
+    /// </summary>
+    public async Task<CatalogoGastoEntradaDto> ObtenerCatalogoGastoAsync(IReadOnlyList<string> codigos, IReadOnlyList<string> nits, string prefijoFactura,
+        CancellationToken ct = default)
+    {
+        await using var conexion = new SqlConnection(connectionString);
+        var productos = new List<ProductoGastoRow>();
+        foreach (var lote in codigos.Chunk(1000))
+            productos.AddRange(await conexion.QueryAsync<ProductoGastoRow>(new CommandDefinition("""
+                SELECT i.IdInventario, LTRIM(RTRIM(i.CódigoInventario)) AS Codigo, i.Descripción AS Descripcion,
+                       CAST(i.UnidadDeMedida AS nvarchar(30)) AS Unidad, ci.IdContabilizacion
+                FROM Inventarios i
+                JOIN CCC_Inventario ci ON ci.IdInventario = i.IdInventario
+                WHERE i.IdInventarioClase = 3 AND i.Activo = -1 AND LTRIM(RTRIM(i.CódigoInventario)) IN @Codigos;
+                """, new { Codigos = lote }, commandTimeout: 120, cancellationToken: ct)));
+
+        var contabilizaciones = productos.Select(p => p.IdContabilizacion).Distinct().ToList();
+        var cuentas = new List<CuentaGastoRow>();
+        foreach (var lote in contabilizaciones.Chunk(1000))
+            cuentas.AddRange(await conexion.QueryAsync<CuentaGastoRow>(new CommandDefinition("""
+                SELECT DISTINCT d.IdContabilizacion, d.IdFormaDePago AS FormaPago, ISNULL(d.IdPropiedadRetencion, 1) AS IdPropiedadRetencion,
+                       CAST(CASE WHEN d.Manejo LIKE 'D%' THEN 1 ELSE 0 END AS bit) AS Debito,
+                       LTRIM(RTRIM(c.CódigoCuentaContable)) AS Cuenta, LTRIM(RTRIM(c.CuentaContable)) AS Nombre,
+                       tr.Base AS BaseMinima, tr.Porcentaje
+                FROM CCC_Detalles d
+                JOIN CuentasContables c ON c.IdCuentaContable = d.IdCuentaContable
+                LEFT JOIN CCC_R_Tarifas tr ON tr.IdCuentaContable = d.IdCuentaContable
+                WHERE d.IdCuentaContableDocumento = 'FC' AND d.IdFormaDePago IN (1, 2) AND ISNULL(d.ElimReg, 0) = 0
+                  AND d.IdContabilizacion IN @Ids;
+                """, new { Ids = lote }, commandTimeout: 120, cancellationToken: ct)));
+        var cuentasPorContabilizacion = cuentas.ToLookup(c => c.IdContabilizacion);
+
+        var terceros = new List<TerceroGastoRow>();
+        foreach (var lote in nits.Chunk(1000))
+            terceros.AddRange(await conexion.QueryAsync<TerceroGastoRow>(new CommandDefinition("""
+                SELECT t.IdTercero, LTRIM(RTRIM(t.Identificacion)) AS Identificacion, t.Nombre, t.Apellidos, t.IdPropiedadRetencion,
+                       CAST(CASE WHEN t.AplicaReteIca = -1 THEN 1 ELSE 0 END AS bit) AS AplicaReteIca, t.TarifaIca, CAST(t.Plazo AS int) AS Plazo,
+                       (SELECT TOP 1 dd.IdTerceroDireccion FROM [Terceros - Direcciones] dd WHERE dd.IdTercero = t.IdTercero
+                        ORDER BY CASE WHEN ISNULL(dd.senDirecPpal, 0) <> 0 THEN 0 ELSE 1 END, dd.IdTerceroDireccion) AS IdDireccion
+                FROM Terceros t
+                WHERE LTRIM(RTRIM(t.Identificacion)) IN @Nits;
+                """, new { Nits = lote }, commandTimeout: 120, cancellationToken: ct)));
+
+        var recientes = new List<ProductoRecienteRow>();
+        foreach (var lote in terceros.Select(t => t.IdTercero).Distinct().Chunk(1000))
+            recientes.AddRange(await conexion.QueryAsync<ProductoRecienteRow>(new CommandDefinition("""
+                SELECT a.IdTerceroExterno AS IdTercero, LTRIM(RTRIM(i.CódigoInventario)) AS Codigo, COUNT(*) AS N
+                FROM [CuentasContables - Asientos] a
+                JOIN CCA_M_Inventarios m ON m.IdAsientoContable = a.IdAsientoContable
+                JOIN Inventarios i ON i.IdInventario = m.IdInventario AND i.IdInventarioClase = 3
+                WHERE a.prefijo = @Prefijo AND a.IdCuentaContableDocumento = 'FC' AND a.senAnulado <> -1
+                  AND a.Fecha >= DATEADD(day, -365, GETDATE()) AND a.IdTerceroExterno IN @Ids
+                GROUP BY a.IdTerceroExterno, LTRIM(RTRIM(i.CódigoInventario));
+                """, new { Prefijo = prefijoFactura, Ids = lote }, commandTimeout: 120, cancellationToken: ct)));
+        var recientesPorTercero = recientes.ToLookup(r => r.IdTercero);
+
+        return new CatalogoGastoEntradaDto(
+            productos.Select(p => new ProductoGastoEntradaDto(
+                    p.IdInventario,
+                    p.Codigo?.Trim() ?? "",
+                    p.Descripcion?.Trim() ?? "",
+                    p.Unidad?.Trim(),
+                    cuentasPorContabilizacion[p.IdContabilizacion]
+                        .Where(c => !string.IsNullOrWhiteSpace(c.Cuenta))
+                        .Select(c => new CuentaContabilizacionGasto(c.FormaPago, c.IdPropiedadRetencion, c.Debito, c.Cuenta!.Trim(), c.Nombre?.Trim(),
+                            c.BaseMinima, c.Porcentaje))
+                        .ToList()))
+                .ToList(),
+            terceros.Select(t => new TerceroProveedorEntradaDto(
+                    t.IdTercero,
+                    t.Identificacion ?? "",
+                    $"{t.Nombre} {t.Apellidos}".Trim(),
+                    t.IdPropiedadRetencion,
+                    t.AplicaReteIca,
+                    t.TarifaIca ?? 0m,
+                    t.Plazo ?? 0,
+                    t.IdDireccion,
+                    recientesPorTercero[t.IdTercero].OrderByDescending(r => r.N).Select(r => r.Codigo?.Trim() ?? "").Where(c => c.Length > 0).Take(8).ToList()))
+                .ToList());
     }
 
     private static string? NullSiVacio(string texto) => string.IsNullOrWhiteSpace(texto) ? null : texto.Trim();

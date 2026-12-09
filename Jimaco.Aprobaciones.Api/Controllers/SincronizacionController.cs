@@ -216,6 +216,17 @@ public class SincronizacionController(IInstanciaDocumentoService instanciaServic
     public async Task<ActionResult<PendientesFacturasCompraDto>> ListarFacturasCompraPendientes(CancellationToken ct) =>
         Ok(await facturasProveedorService.ListarPendientesCreacionAsync(ct));
 
+    /// <summary>FCJ de gasto (2026-12-09): qué leer de WO (códigos de las cuentas del selector y NIT de los XML).</summary>
+    [HttpGet("facturas-proveedor/gastos/necesidades")]
+    public async Task<ActionResult<NecesidadesCatalogoGastoDto>> NecesidadesCatalogoGasto(CancellationToken ct) =>
+        Ok(await facturasProveedorService.NecesidadesCatalogoGastoAsync(ct));
+
+    /// <summary>Productos de servicio (con su contabilización) y fichas tributarias de los proveedores.</summary>
+    [HttpPost("facturas-proveedor/gastos/catalogo")]
+    [RequestSizeLimit(50_000_000)]
+    public async Task<ActionResult<CatalogoGastoResultadoDto>> SincronizarCatalogoGasto([FromBody] CatalogoGastoEntradaDto entrada, CancellationToken ct) =>
+        Ok(await facturasProveedorService.SincronizarCatalogoGastoAsync(entrada, ct));
+
     [HttpPost("facturas-proveedor/{creacionId:int}/creada")]
     public async Task<IActionResult> ConfirmarFacturaCompraCreada(int creacionId, FacturaCompraCreadaDto dto, CancellationToken ct)
     {

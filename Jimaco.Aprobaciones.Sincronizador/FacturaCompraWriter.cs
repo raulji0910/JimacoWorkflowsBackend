@@ -309,7 +309,7 @@ public class FacturaCompraWriter(string connectionString, string nomPc, string c
         return CreacionFacturaCompraResultado.ConConflicto(mensaje);
     }
 
-    private static async Task<int> LargoColumnaAsync(SqlConnection conexion, SqlTransaction tx, string tabla, string columna, CancellationToken ct)
+    internal static async Task<int> LargoColumnaAsync(SqlConnection conexion, SqlTransaction tx, string tabla, string columna, CancellationToken ct)
     {
         var info = await conexion.QueryFirstOrDefaultAsync<(string Tipo, short Largo)>(new CommandDefinition("""
             SELECT ty.name, c.max_length
@@ -321,9 +321,9 @@ public class FacturaCompraWriter(string connectionString, string nomPc, string c
         return info.Tipo.StartsWith('n') ? info.Largo / 2 : info.Largo;
     }
 
-    private static string Recortar(string texto, int maximo) => texto.Length <= maximo ? texto : texto[..maximo];
+    internal static string Recortar(string texto, int maximo) => texto.Length <= maximo ? texto : texto[..maximo];
 
-    private static string SoloDigitos(string? texto) => new((texto ?? "").Where(char.IsDigit).ToArray());
+    internal static string SoloDigitos(string? texto) => new((texto ?? "").Where(char.IsDigit).ToArray());
 
     private sealed class ExistenteRow
     {

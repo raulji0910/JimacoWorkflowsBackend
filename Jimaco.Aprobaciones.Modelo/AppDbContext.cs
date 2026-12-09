@@ -55,6 +55,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<RemisionProveedorWorldOfficeRenglon> RemisionProveedorWorldOfficeRenglones => Set<RemisionProveedorWorldOfficeRenglon>();
     public DbSet<ConfiguracionFacturasProveedor> ConfiguracionFacturasProveedor => Set<ConfiguracionFacturasProveedor>();
     public DbSet<CreacionFacturaCompra> CreacionesFacturaCompra => Set<CreacionFacturaCompra>();
+    public DbSet<ProductoGastoWorldOffice> ProductosGastoWorldOffice => Set<ProductoGastoWorldOffice>();
+    public DbSet<TerceroProveedorWorldOffice> TercerosProveedorWorldOffice => Set<TerceroProveedorWorldOffice>();
     public DbSet<TipoGiro> TiposGiro => Set<TipoGiro>();
     public DbSet<ConfiguracionCuentasPorPagar> ConfiguracionesCuentasPorPagar => Set<ConfiguracionCuentasPorPagar>();
     public DbSet<TerceroWO> TercerosWO => Set<TerceroWO>();
@@ -583,6 +585,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .WithMany()
                 .HasForeignKey(c => c.FacturaProveedorId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ProductoGastoWorldOffice>(e =>
+        {
+            e.HasIndex(p => p.IdInventario).IsUnique();
+            e.HasIndex(p => p.Codigo);
+            e.Property(p => p.FechaSincronizacion).HasConversion(ConversorFechaUtc);
+        });
+
+        modelBuilder.Entity<TerceroProveedorWorldOffice>(e =>
+        {
+            e.HasIndex(t => t.IdTercero).IsUnique();
+            e.HasIndex(t => t.Nit);
+            e.Property(t => t.FechaSincronizacion).HasConversion(ConversorFechaUtc);
         });
 
         modelBuilder.Entity<ConfiguracionFacturasProveedor>(e =>

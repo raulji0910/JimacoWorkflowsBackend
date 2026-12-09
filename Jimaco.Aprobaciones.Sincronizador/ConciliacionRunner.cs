@@ -144,6 +144,22 @@ public static class ConciliacionRunner
             Log($"ERROR sincronizando remisiones de proveedor: {ex.Message}");
         }
 
+        // ---- Fase 2c: FCJ de gasto (2026-12-09): productos de servicio de las cuentas del selector y proveedores de los XML ----
+        try
+        {
+            var necesidades = await api.NecesidadesCatalogoGastoAsync();
+            var catalogo = await lector.ObtenerCatalogoGastoAsync(necesidades.Codigos, necesidades.Nits,
+                config["Conciliacion:PrefijoFacturaCompra"] ?? "FCJ");
+            var r = await api.SincronizarCatalogoGastoAsync(catalogo);
+            Log($"FCJ de gasto: {r.Productos} productos de servicio de {necesidades.Codigos.Count} cuentas, " +
+                $"{r.Terceros} proveedores de {necesidades.Nits.Count} NIT de los XML.");
+        }
+        catch (Exception ex)
+        {
+            huboError = true;
+            Log($"ERROR sincronizando el catálogo de gastos: {ex.Message}");
+        }
+
         if (!cargaInicialHecha && okOrdenes && okFacturasCompra && okRemisiones)
             File.WriteAllText(rutaMarcaInicial, JsonSerializer.Serialize(new MarcaCargaInicial(fechaInicial, DateTime.Now)));
 

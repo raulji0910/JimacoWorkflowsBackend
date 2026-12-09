@@ -883,6 +883,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("EsGasto")
+                        .HasColumnType("bit");
+
                     b.Property<int>("Estado")
                         .HasColumnType("int");
 
@@ -2333,6 +2336,48 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.ToTable("PasoFlujoRoles");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.ProductoGastoWorldOffice", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Codigo")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("CuentasJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("FechaSincronizacion")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("IdInventario")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Unidad")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Codigo");
+
+                    b.HasIndex("IdInventario")
+                        .IsUnique();
+
+                    b.ToTable("ProductosGastoWorldOffice");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.ProductoWO", b =>
                 {
                     b.Property<int>("IdInventarioWO")
@@ -2934,6 +2979,59 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.HasIndex("LotePagoId");
 
                     b.ToTable("SoportesLotePago");
+                });
+
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.TerceroProveedorWorldOffice", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AplicaReteIca")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("FechaSincronizacion")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("IdDireccion")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("IdPropiedadRetencion")
+                        .HasColumnType("int");
+
+                    b.Property<int>("IdTercero")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Nit")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("Plazo")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProductosRecientes")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<decimal>("TarifaIca")
+                        .HasColumnType("decimal(9,6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IdTercero")
+                        .IsUnique();
+
+                    b.HasIndex("Nit");
+
+                    b.ToTable("TercerosProveedorWorldOffice");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.TerceroWO", b =>

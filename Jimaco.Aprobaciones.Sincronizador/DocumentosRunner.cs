@@ -238,12 +238,14 @@ public static class DocumentosRunner
                 log($"Hay {pendientes.EnCola} factura(s) de compra aprobada(s), pero la creación en WO está APAGADA en la página (Facturas de proveedor → Parámetros).");
             return true;
         }
-        if (pendientes.Pendientes.Count == 0)
+        var gastos = pendientes.Gastos ?? [];
+        if (pendientes.Pendientes.Count == 0 && gastos.Count == 0)
         {
             log("Facturas de proveedor: creación encendida, ninguna factura aprobada esperando.");
             return true;
         }
-        log($"Facturas de proveedor: {pendientes.Pendientes.Count} aprobada(s) para crear en WO.");
+        log($"Facturas de proveedor: {pendientes.Pendientes.Count + gastos.Count} aprobada(s) para crear en WO" +
+            (gastos.Count > 0 ? $" ({gastos.Count} de gasto)." : "."));
 
         var conexionEscritura = config["WorldOffice:ConnectionStringEscritura"];
         if (string.IsNullOrWhiteSpace(conexionEscritura))
@@ -252,49 +254,80 @@ public static class DocumentosRunner
             return false;
         }
 
-        var writer = new FacturaCompraWriter(conexionEscritura,
-            string.IsNullOrWhiteSpace(config["Documentos:NomPc"]) ? "APROBACIONES" : config["Documentos:NomPc"]!.Trim(),
-            string.IsNullOrWhiteSpace(config["Documentos:ColumnaMarcaFacturaCompra"]) ? "Personalizado8" : config["Documentos:ColumnaMarcaFacturaCompra"]!.Trim());
-        foreach (var prefijo in pendientes.Pendientes.Select(p => p.Prefijo.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
+        var nomPc = string.IsNullOrWhiteSpace(config["Documentos:NomPc"]) ? "APROBACIONES" : config["Documentos:NomPc"]!.Trim();
+        var columnaMarca = string.IsNullOrWhiteSpace(config["Documentos:ColumnaMarcaFacturaCompra"]) ? "Personalizado8" : config["Documentos:ColumnaMarcaFacturaCompra"]!.Trim();
+        var writer = new FacturaCompraWriter(conexionEscritura, nomPc, columnaMarca);
+        var writerGasto = new FacturaGastoWriter(conexionEscritura, nomPc, columnaMarca);
+        var ok = true;
+
+        // Compras remisionadas (CREM, desde RPJ).
+        if (pendientes.Pendientes.Count > 0 &&
+            await PrefijosHabilitadosAsync(pendientes.Pendientes.Select(p => p.Prefijo), writer.PrefijoHabilitadoAsync,
+                "Compra remisionada\" (CREM)", pendientes.Pendientes.Count, log))
+        {
+            foreach (var pendiente in pendientes.Pendientes)
+                await CrearUnaAsync($"Factura {pendiente.Datos.NumeroFactura} (aprobación #{pendiente.CreacionId})", pendiente.CreacionId,
+                    () => writer.CrearAsync(pendiente), api, log);
+        }
+        else if (pendientes.Pendientes.Count > 0) ok = false;
+
+        // Facturas de gasto (FC con producto de servicio, sin OC).
+        if (gastos.Count > 0 &&
+            await PrefijosHabilitadosAsync(gastos.Select(p => p.Prefijo), writerGasto.PrefijoHabilitadoAsync,
+                "Factura de compra\" (FC)", gastos.Count, log))
+        {
+            foreach (var pendiente in gastos)
+                await CrearUnaAsync($"Factura de gasto {pendiente.Datos.NumeroFactura} (aprobación #{pendiente.CreacionId})", pendiente.CreacionId,
+                    () => writerGasto.CrearAsync(pendiente), api, log);
+        }
+        else if (gastos.Count > 0) ok = false;
+
+        return ok;
+    }
+
+    private static async Task<bool> PrefijosHabilitadosAsync(IEnumerable<string> prefijos, Func<string, CancellationToken, Task<bool>> habilitado,
+        string tipo, int enCola, Action<string> log)
+    {
+        foreach (var prefijo in prefijos.Select(p => p.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                if (await writer.PrefijoHabilitadoAsync(prefijo)) continue;
+                if (await habilitado(prefijo, default)) continue;
             }
             catch (Exception ex)
             {
                 log($"ERROR revisando el prefijo {prefijo} en World Office: {ex.Message}");
                 return false;
             }
-            log($"El prefijo '{prefijo}' no está habilitado para \"Compra remisionada\" (CREM) en World Office — habilitarlo en la configuración de prefijos de WO. " +
-                $"No se crea ninguna factura; las {pendientes.Pendientes.Count} aprobada(s) siguen en cola.");
+            log($"El prefijo '{prefijo}' no está habilitado para \"{tipo} en World Office — habilitarlo en la configuración de prefijos de WO. " +
+                $"No se crea ninguna; las {enCola} aprobada(s) siguen en cola.");
             return false;
         }
-
-        foreach (var pendiente in pendientes.Pendientes)
-        {
-            var etiqueta = $"Factura {pendiente.Datos.NumeroFactura} (aprobación #{pendiente.CreacionId})";
-            try
-            {
-                var resultado = await writer.CrearAsync(pendiente);
-                if (resultado.Resultado == ResultadoCreacionFacturaCompra.Conflicto)
-                {
-                    log($"  {etiqueta}: WO no la aceptó — {resultado.Mensaje}");
-                    await api.ReportarErrorFacturaCompraAsync(pendiente.CreacionId, resultado.Mensaje ?? "World Office no aceptó la factura.");
-                    continue;
-                }
-                await api.ConfirmarFacturaCompraCreadaAsync(pendiente.CreacionId,
-                    new FacturaCompraCreadaDto(resultado.Prefijo!, resultado.Numero!.Value, resultado.IdAsientoContable!.Value));
-                log($"  {etiqueta} -> {resultado.Prefijo} {resultado.Numero:0}" +
-                    (resultado.Resultado == ResultadoCreacionFacturaCompra.YaExistia ? " (ya estaba creada, se avisó a la Api)." : " creada en WO."));
-            }
-            catch (Exception ex)
-            {
-                // Error técnico (conexión, permisos): queda PorCrear y se reintenta en la próxima corrida.
-                log($"  ERROR creando la {etiqueta}: {ex.Message}");
-            }
-        }
         return true;
+    }
+
+    private static async Task CrearUnaAsync(string etiqueta, int creacionId, Func<Task<CreacionFacturaCompraResultado>> crear,
+        JimacoAprobacionesClient api, Action<string> log)
+    {
+        try
+        {
+            var resultado = await crear();
+            if (resultado.Resultado == ResultadoCreacionFacturaCompra.Conflicto)
+            {
+                log($"  {etiqueta}: WO no la aceptó — {resultado.Mensaje}");
+                await api.ReportarErrorFacturaCompraAsync(creacionId, resultado.Mensaje ?? "World Office no aceptó la factura.");
+                return;
+            }
+            await api.ConfirmarFacturaCompraCreadaAsync(creacionId,
+                new FacturaCompraCreadaDto(resultado.Prefijo!, resultado.Numero!.Value, resultado.IdAsientoContable!.Value));
+            log($"  {etiqueta} -> {resultado.Prefijo} {resultado.Numero:0}" +
+                (resultado.Resultado == ResultadoCreacionFacturaCompra.YaExistia ? " (ya estaba creada, se avisó a la Api)." : " creada en WO."));
+        }
+        catch (Exception ex)
+        {
+            // Error técnico (conexión, permisos): queda PorCrear y se reintenta en la próxima corrida.
+            log($"  ERROR creando la {etiqueta}: {ex.Message}");
+        }
     }
 
     private static bool Vencio(DateTime? ultimaVez, int minutos) =>

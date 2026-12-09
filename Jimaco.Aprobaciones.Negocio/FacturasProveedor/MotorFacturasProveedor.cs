@@ -129,7 +129,8 @@ public enum ResultadoComparacion
     SinDatos
 }
 
-public enum TipoLineaAsiento { Otro, Inventario, Iva, ReteFuente, ReteIca, Proveedores, Caja }
+// Gasto y ReteIva (2026-12-09, FCJ de gasto) van al final: el JSON de las FCJ congeladas guarda el número.
+public enum TipoLineaAsiento { Otro, Inventario, Iva, ReteFuente, ReteIca, Proveedores, Caja, Gasto, ReteIva }
 
 /// <summary>
 /// Una línea del asiento. Tipo, BaseRetencion y Porcentaje son lo que WO guarda en BaseRet/PorcRet
@@ -158,7 +159,10 @@ public sealed record FcjPropuesta(
     // Tercer lado del cruce (OC ↔ remisión): lo recibido a precio de la OC, la diferencia con la remisión y si cuadra.
     decimal ValorSegunOrdenCompra = 0m,
     decimal DiferenciaOrdenCompra = 0m,
-    bool CuadraOrdenCompra = true);
+    bool CuadraOrdenCompra = true,
+    // FCJ de gasto (2026-12-09): la cuenta de ReteICA sale del producto (23680101 compras, 23680102 servicios…) y puede haber ReteIVA.
+    string CuentaReteIcaUsada = MotorFacturasProveedor.CuentaReteIca,
+    decimal ReteIva = 0m);
 
 public sealed record ComparacionFcj(ResultadoComparacion Resultado, IReadOnlyList<string> Diferencias);
 
@@ -639,24 +643,44 @@ public static class MotorFacturasProveedor
         var ica = Math.Round(reteIca ?? p.ReteIca, 0, MidpointRounding.AwayFromZero);
         if (rete < 0 || ica < 0)
             throw new ArgumentException("Las retenciones no pueden ser negativas.");
-        if (rete + ica >= p.Base)
+        if (rete + ica + p.ReteIva >= p.Base)
             throw new ArgumentException("Las retenciones no pueden ser mayores que la base.");
         if (rete == p.ReteFuente && ica == p.ReteIca)
             return p;
 
-        var tasa = p.Base == 0 ? 0m : Math.Round(rete / p.Base, 4);
-        var tarifaIca = p.Base == 0 ? 0m : Math.Round(ica / p.Base * 1000m, 2);
-        var neto = p.Base + p.Iva - rete - ica;
+        // Si hay varias retenciones del mismo tipo (FCJ de gasto con renglones de conceptos distintos) no se sabe a cuál
+        // aplicarle el valor fijado: solo se permite cambiar cuando hay una (o ninguna) de cada.
+        var cambiaRete = rete != p.ReteFuente;
+        var cambiaIca = ica != p.ReteIca;
+        if ((cambiaRete && p.Asiento.Count(l => l.Tipo == TipoLineaAsiento.ReteFuente) > 1)
+            || (cambiaIca && p.Asiento.Count(l => l.Tipo == TipoLineaAsiento.ReteIca) > 1))
+            throw new ArgumentException("La factura tiene varias retenciones del mismo tipo (renglones de conceptos distintos): no se puede fijar un solo valor.");
+
+        var tasa = !cambiaRete ? p.TasaReteFuente : p.Base == 0 ? 0m : Math.Round(rete / p.Base, 4);
+        var tarifaIca = !cambiaIca ? p.TarifaIcaPorMil : p.Base == 0 ? 0m : Math.Round(ica / p.Base * 1000m, 2);
+        var neto = p.Base + p.Iva - rete - ica - p.ReteIva;
+        var credito = p.Asiento.LastOrDefault(l => l.Tipo is TipoLineaAsiento.Proveedores or TipoLineaAsiento.Caja);
         var asiento = p.Asiento
             .Where(l => l.Tipo is not (TipoLineaAsiento.ReteFuente or TipoLineaAsiento.ReteIca or TipoLineaAsiento.Proveedores or TipoLineaAsiento.Caja))
             .ToList();
-        if (rete > 0)
-            asiento.Add(new LineaAsiento(p.CuentaReteFuente, $"Retención en la fuente {tasa * 100m:0.##} % (fijada por Contabilidad)", 0m, rete,
-                TipoLineaAsiento.ReteFuente, p.Base, tasa));
-        if (ica > 0)
-            asiento.Add(new LineaAsiento(CuentaReteIca, $"ReteICA {tarifaIca:0.##} por mil (fijada por Contabilidad)", 0m, ica,
-                TipoLineaAsiento.ReteIca, p.Base, tarifaIca / 1000m));
-        asiento.Add(new LineaAsiento(p.CuentaCredito, p.Contado ? "Caja general (pagada con giro de caja)" : "Proveedores nacionales", 0m, neto,
+        if (!cambiaRete)
+            asiento.AddRange(p.Asiento.Where(l => l.Tipo == TipoLineaAsiento.ReteFuente));
+        else if (rete > 0)
+        {
+            var original = p.Asiento.FirstOrDefault(l => l.Tipo == TipoLineaAsiento.ReteFuente);
+            asiento.Add(new LineaAsiento(original?.Cuenta ?? p.CuentaReteFuente, $"Retención en la fuente {tasa * 100m:0.##} % (fijada por Contabilidad)", 0m, rete,
+                TipoLineaAsiento.ReteFuente, original?.BaseRetencion ?? p.Base, tasa));
+        }
+        if (!cambiaIca)
+            asiento.AddRange(p.Asiento.Where(l => l.Tipo == TipoLineaAsiento.ReteIca));
+        else if (ica > 0)
+        {
+            var original = p.Asiento.FirstOrDefault(l => l.Tipo == TipoLineaAsiento.ReteIca);
+            asiento.Add(new LineaAsiento(original?.Cuenta ?? p.CuentaReteIcaUsada, $"ReteICA {tarifaIca:0.##} por mil (fijada por Contabilidad)", 0m, ica,
+                TipoLineaAsiento.ReteIca, original?.BaseRetencion ?? p.Base, tarifaIca / 1000m));
+        }
+        asiento.Add(new LineaAsiento(p.CuentaCredito,
+            credito?.Concepto ?? (p.Contado ? "Caja general (pagada con giro de caja)" : "Proveedores nacionales"), 0m, neto,
             p.Contado ? TipoLineaAsiento.Caja : TipoLineaAsiento.Proveedores));
 
         return p with
@@ -667,8 +691,8 @@ public static class MotorFacturasProveedor
             TarifaIcaPorMil = tarifaIca,
             NetoAPagar = neto,
             Asiento = asiento,
-            CriterioReteFuente = rete == p.ReteFuente ? p.CriterioReteFuente : $"Fijada por Contabilidad al aprobar (el sistema calculaba {Pesos(p.ReteFuente)}).",
-            CriterioReteIca = ica == p.ReteIca ? p.CriterioReteIca : $"Fijada por Contabilidad al aprobar (el sistema calculaba {Pesos(p.ReteIca)}).",
+            CriterioReteFuente = !cambiaRete ? p.CriterioReteFuente : $"Fijada por Contabilidad al aprobar (el sistema calculaba {Pesos(p.ReteFuente)}).",
+            CriterioReteIca = !cambiaIca ? p.CriterioReteIca : $"Fijada por Contabilidad al aprobar (el sistema calculaba {Pesos(p.ReteIca)}).",
         };
     }
 

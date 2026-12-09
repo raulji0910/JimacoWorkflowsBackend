@@ -425,6 +425,333 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         await db.SaveChangesAsync(ct);
     }
 
+    // ======================== FCJ de gasto (2026-12-09) ========================
+
+    /// <summary>Tipos de proveedor de WO (CCC_Retenciones), para mostrar por qué lleva o no retención.</summary>
+    private static readonly Dictionary<int, string> TiposProveedorWO = new()
+    {
+        [1] = "Todos", [2] = "Persona natural responsable del IVA", [3] = "Persona jurídica", [4] = "Gran contribuyente no autorretenedor",
+        [5] = "Gran contribuyente autorretenedor", [6] = "Persona natural no responsable del IVA", [7] = "Persona jurídica autorretenedor",
+        [8] = "Persona natural autorretenedor", [9] = "Tercero del exterior", [10] = "Sociedad de comercialización internacional",
+        [11] = "Entidad sin ánimo de lucro", [13] = "Persona natural responsable del IVA agente retenedor", [14] = "Ley 1429",
+        [15] = "Institución del Estado", [16] = "Régimen simple persona jurídica", [17] = "Régimen simple persona natural",
+    };
+
+    /// <summary>
+    /// Las cuentas del selector del pago extraordinario (TiposGiro activos, sin el anticipo) con su producto de servicio
+    /// en WO: el de su mismo código o, para las subcuentas (51953001 PAPELERIA), el de la cuenta de 6 dígitos (519530).
+    /// </summary>
+    private async Task<List<(TipoGiro Tipo, ProductoGasto? Producto)>> CuentasGastoInternoAsync(CancellationToken ct)
+    {
+        var tipos = await db.TiposGiro.AsNoTracking().Where(t => t.Activo && !t.EsAnticipo).OrderBy(t => t.Orden).ThenBy(t => t.Nombre).ToListAsync(ct);
+        var productos = (await db.ProductosGastoWorldOffice.AsNoTracking().ToListAsync(ct))
+            .GroupBy(p => p.Codigo.Trim())
+            .ToDictionary(g => g.Key, g =>
+            {
+                var p = g.OrderBy(x => x.IdInventario).First();
+                return new ProductoGasto(p.IdInventario, p.Codigo.Trim(), p.Descripcion, p.Unidad,
+                    JsonSerializer.Deserialize<List<CuentaContabilizacionGasto>>(p.CuentasJson, OpcionesJson) ?? []);
+            });
+        return tipos.Select(t =>
+        {
+            var codigo = t.CodigoCuenta.Trim();
+            var producto = productos.GetValueOrDefault(codigo) ?? (codigo.Length > 6 ? productos.GetValueOrDefault(codigo[..6]) : null);
+            return (t, producto);
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<CuentaGastoOpcionDto>> ListarCuentasGastoAsync(int usuarioId, CancellationToken ct = default)
+    {
+        await ExigirPermisoAsync(usuarioId, ct);
+        return (await CuentasGastoInternoAsync(ct))
+            .Select(x => new CuentaGastoOpcionDto(x.Tipo.Id, x.Tipo.Nombre, x.Tipo.Grupo, x.Tipo.CodigoCuenta, x.Producto?.Codigo, x.Producto is not null))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<FacturaGastoPrevisualizacionDto>> PrevisualizarGastosAsync(PrevisualizarGastosDto dto, int usuarioId, CancellationToken ct = default)
+    {
+        await ExigirPermisoAsync(usuarioId, ct);
+        if (dto.Facturas is null || dto.Facturas.Count == 0) return [];
+        if (dto.Facturas.Count > 100)
+            throw new ArgumentException("Máximo 100 facturas a la vez.");
+        var (resultados, _) = await CalcularGastosAsync(dto.Facturas, ct);
+        return resultados.Select(r => r.Vista).ToList();
+    }
+
+    public async Task<CrearFacturasCompraResultadoDto> AprobarGastosAsync(PrevisualizarGastosDto dto, int usuarioId, CancellationToken ct = default)
+    {
+        var usuario = await ExigirContabilizarAsync(usuarioId, ct);
+        if (dto.Facturas is null || dto.Facturas.Count == 0)
+            throw new ArgumentException("Elegí al menos una factura.");
+        if (dto.Facturas.Count > 100)
+            throw new ArgumentException("Máximo 100 facturas por aprobación.");
+        if (string.IsNullOrWhiteSpace(usuario.UsuarioWO) || usuario.IdTerceroWO is null)
+            throw new InvalidOperationException("Tu usuario no tiene \"Usuario de WO\" y \"Persona en WO\" configurados (Administración → Usuarios): la FCJ sale con tu nombre como \"Elaborado por\".");
+
+        var (resultados, configuracion) = await CalcularGastosAsync(dto.Facturas, ct);
+        if (!configuracion.CrearEnWorldOffice)
+            throw new InvalidOperationException("La creación de facturas en World Office está apagada (Parámetros).");
+
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        var rechazadas = new List<string>();
+        var aprobadas = 0;
+        foreach (var r in resultados)
+        {
+            var v = r.Vista;
+            var etiqueta = string.IsNullOrEmpty(v.Numero) ? $"Factura #{v.FacturaId}" : $"{v.Numero} ({v.NombreProveedor})";
+            if (v.Error is not null || v.Propuesta is null || r.Proveedor is null)
+            {
+                rechazadas.Add($"{etiqueta}: {v.Error ?? "falta escoger la cuenta de cada renglón."}");
+                continue;
+            }
+            if (!v.Propuesta.RetencionesSeguras && !r.Seleccion.Revisada)
+            {
+                rechazadas.Add($"{etiqueta}: tiene avisos para revisar; confirmá que la revisaste.");
+                continue;
+            }
+
+            FcjPropuesta propuesta;
+            try
+            {
+                propuesta = MotorFacturasProveedor.AjustarRetenciones(v.Propuesta, r.Seleccion.ReteFuente, r.Seleccion.ReteIca);
+            }
+            catch (ArgumentException ex)
+            {
+                rechazadas.Add($"{etiqueta}: {ex.Message}");
+                continue;
+            }
+
+            var datos = new FcjGastoCongeladaDto(
+                v.FacturaId, v.FechaEmision, v.Numero.Trim(),
+                r.Proveedor.IdTercero, r.Proveedor.Nit, r.Proveedor.IdDireccion, r.Proveedor.Plazo,
+                v.FormaPago, usuario.IdTerceroWO!.Value, usuario.UsuarioWO!.Trim(),
+                r.Renglones, propuesta);
+            db.CreacionesFacturaCompra.Add(new CreacionFacturaCompra
+            {
+                FacturaProveedorId = v.FacturaId,
+                Estado = EstadoCreacionFacturaCompra.PorCrear,
+                Prefijo = configuracion.PrefijoFacturaCompra,
+                DatosJson = JsonSerializer.Serialize(datos, OpcionesJson),
+                Total = propuesta.Base + propuesta.Iva,
+                NetoAPagar = propuesta.NetoAPagar,
+                AprobadoPorUsuarioId = usuarioId,
+                AprobadoPor = Truncar(usuario.Nombre, 200),
+                FechaAprobacion = ahora,
+                EsGasto = true,
+            });
+            aprobadas++;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return new CrearFacturasCompraResultadoDto(aprobadas, rechazadas);
+    }
+
+    private sealed record CalculoGasto(FacturaGastoPrevisualizacionDto Vista, FacturaGastoSeleccionDto Seleccion, ProveedorGasto? Proveedor, IReadOnlyList<RenglonGasto> Renglones);
+
+    /// <summary>
+    /// La FCJ de gasto de cada factura escogida: solo las "Manual" (proveedor sin remisiones) que no estén aprobadas ni
+    /// registradas en WO. La cuenta de cada tasa de IVA: la escogida o, si no, la sugerida por el historial del proveedor.
+    /// </summary>
+    private async Task<(List<CalculoGasto> Resultados, ConfiguracionFacturasProveedor Configuracion)> CalcularGastosAsync(
+        IReadOnlyList<FacturaGastoSeleccionDto> seleccion, CancellationToken ct)
+    {
+        var calculo = await CalcularAsync(ct);
+        var reglas = new ReglasFacturasProveedor(calculo.Configuracion.ToleranciaPesos, calculo.Configuracion.ValorUvt,
+            calculo.Configuracion.UmbralReteFuenteUvt, calculo.Configuracion.UmbralReteIcaUvt, calculo.Configuracion.TarifaReteFuente);
+        var ids = seleccion.Select(s => s.FacturaId).Distinct().ToList();
+        var lineas = (await db.FacturasProveedor.AsNoTracking()
+                .Where(f => ids.Contains(f.Id))
+                .Select(f => new { f.Id, Renglones = f.Renglones.OrderBy(r => r.Orden).Select(r => new { r.Descripcion, r.Subtotal, r.PorcentajeIva }).ToList() })
+                .ToListAsync(ct))
+            .ToDictionary(f => f.Id, f => f.Renglones.Select(r => new LineaXmlGasto(r.Descripcion, r.Subtotal, r.PorcentajeIva)).ToList());
+
+        var cuentas = await CuentasGastoInternoAsync(ct);
+        var porTipo = cuentas.ToDictionary(c => c.Tipo.Id);
+
+        var resultados = calculo.Resultado.Facturas.Where(r => ids.Contains(r.Xml.FacturaId)).ToDictionary(r => r.Xml.FacturaId);
+        var nits = resultados.Values.Select(r => LectorFacturaElectronica.NormalizarNit(r.Xml.Factura.NitEmisor)).Distinct().ToList();
+        var terceros = (await db.TercerosProveedorWorldOffice.AsNoTracking().Where(t => nits.Contains(t.Nit)).ToListAsync(ct))
+            .GroupBy(t => t.Nit)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.ProductosRecientes != null).ThenByDescending(t => t.IdTercero).First());
+        var desdeHistorial = calculo.Configuracion.FechaInicio.AddDays(-reglas.HistorialDias);
+        var historial = (await db.FacturasCompraWorldOffice.AsNoTracking()
+                .Where(f => !f.Anulada && f.Fecha >= desdeHistorial)
+                .Select(f => new FacturaCompraRegistrada(f.IdAsientoContable, f.Numero, f.Fecha, f.NitProveedor, f.DocumentoExterno,
+                    f.FormaPago, f.Base, f.Iva, f.ReteFuente, f.TasaReteFuente, f.CuentaReteFuente, f.ReteIca, f.ReteIva,
+                    f.ValorCaja, f.ValorProveedores))
+                .ToListAsync(ct))
+            .Where(f => nits.Contains(LectorFacturaElectronica.NormalizarNit(f.NitProveedor)))
+            .ToLookup(f => LectorFacturaElectronica.NormalizarNit(f.NitProveedor));
+
+        var salida = new List<CalculoGasto>();
+        foreach (var s in seleccion.DistinctBy(x => x.FacturaId))
+        {
+            var formaPago = s.FormaPago == MotorFacturasGasto.FormaPagoContado ? MotorFacturasGasto.FormaPagoContado : MotorFacturasGasto.FormaPagoCredito;
+            if (!resultados.TryGetValue(s.FacturaId, out var r))
+            {
+                salida.Add(new CalculoGasto(new FacturaGastoPrevisualizacionDto(s.FacturaId, "", default, "", "", 0, 0, 0, formaPago, [], null,
+                    "No está en la bandeja (anterior a la fecha de inicio del módulo o es una nota crédito).", null), s, null, []));
+                continue;
+            }
+            var f = r.Xml.Factura;
+            FacturaGastoPrevisualizacionDto Vista(IReadOnlyList<GrupoIvaGastoDto> grupos, FcjPropuesta? propuesta, string? error, string? tipo) =>
+                new(s.FacturaId, f.Numero, f.FechaEmision, f.NitEmisor, f.NombreEmisor, f.Subtotal, f.Iva, f.Total, formaPago, grupos, propuesta, error, tipo);
+
+            if (r.Estado != EstadoFacturaAutomatica.Manual)
+            {
+                var motivo = r.Estado switch
+                {
+                    EstadoFacturaAutomatica.Registrada => $"ya está registrada en WO (FCJ {r.FacturaCompra?.Numero}).",
+                    EstadoFacturaAutomatica.PorCrear or EstadoFacturaAutomatica.CreadaEnWO or EstadoFacturaAutomatica.ErrorCreacion => "ya fue aprobada.",
+                    _ => "el proveedor tiene remisiones en WO: va por \"Listas\" / \"Revisar\", no como gasto.",
+                };
+                salida.Add(new CalculoGasto(Vista([], null, "No se crea como gasto: " + motivo, null), s, null, []));
+                continue;
+            }
+
+            var nit = LectorFacturaElectronica.NormalizarNit(f.NitEmisor);
+            var (grupos, errorGrupos) = MotorFacturasGasto.GruposIva(f, lineas.GetValueOrDefault(s.FacturaId, []), reglas.ToleranciaPesos);
+            terceros.TryGetValue(nit, out var tercero);
+            var tipoProveedor = tercero?.IdPropiedadRetencion is { } prop ? TiposProveedorWO.GetValueOrDefault(prop, $"Tipo {prop}") : null;
+
+            // Sugerencia: el producto que más usa el proveedor en sus FCJ de gasto, si está en la lista (primero la cuenta de igual código).
+            int? sugerido = null;
+            foreach (var codigo in (tercero?.ProductosRecientes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var exacta = cuentas.Where(x => x.Producto?.Codigo == codigo)
+                    .OrderBy(x => x.Tipo.CodigoCuenta.Trim() == codigo ? 0 : 1)
+                    .Select(x => (int?)x.Tipo.Id)
+                    .FirstOrDefault();
+                if (exacta is not null) { sugerido = exacta; break; }
+            }
+
+            var gruposDto = grupos.Select(g =>
+            {
+                var escogido = s.Renglones?.FirstOrDefault(x => x.PorcentajeIva == g.PorcentajeIva)?.TipoGiroId;
+                return new GrupoIvaGastoDto(g.PorcentajeIva, g.Base, g.Iva, g.Descripciones, escogido ?? sugerido, escogido is null && sugerido is not null);
+            }).ToList();
+
+            if (errorGrupos is not null)
+            {
+                salida.Add(new CalculoGasto(Vista(gruposDto, null, errorGrupos, tipoProveedor), s, null, []));
+                continue;
+            }
+            if (tercero is null)
+            {
+                salida.Add(new CalculoGasto(Vista(gruposDto, null,
+                    $"El proveedor (NIT {nit}) no está creado en World Office o el Sincronizador todavía no lo cargó (lo hace cada 10 minutos).", null), s, null, []));
+                continue;
+            }
+            var proveedor = new ProveedorGasto(tercero.IdTercero, tercero.Nit, tercero.Nombre, tercero.IdPropiedadRetencion,
+                tercero.AplicaReteIca, tercero.TarifaIca, tercero.Plazo, tercero.IdDireccion);
+
+            if (gruposDto.Any(g => g.TipoGiroId is null))
+            {
+                salida.Add(new CalculoGasto(Vista(gruposDto, null, null, tipoProveedor), s, proveedor, []));
+                continue;
+            }
+            var elegidos = new List<RenglonGastoElegido>();
+            string? errorCuenta = null;
+            foreach (var g in gruposDto)
+            {
+                if (!porTipo.TryGetValue(g.TipoGiroId!.Value, out var c))
+                    errorCuenta = "Una de las cuentas escogidas ya no está en la lista.";
+                else if (c.Producto is null)
+                    errorCuenta = $"La cuenta {c.Tipo.Nombre} no tiene producto de servicio en WO: no se puede grabar (escogé otra o creá el producto en WO).";
+                else
+                    elegidos.Add(new RenglonGastoElegido(g.PorcentajeIva, c.Producto, NombreSinCodigo(c.Tipo.Nombre)));
+            }
+            if (errorCuenta is not null)
+            {
+                salida.Add(new CalculoGasto(Vista(gruposDto, null, errorCuenta, tipoProveedor), s, proveedor, []));
+                continue;
+            }
+
+            try
+            {
+                var propuesta = MotorFacturasGasto.Proponer(f, grupos, elegidos, proveedor, formaPago == MotorFacturasGasto.FormaPagoContado,
+                    historial[nit].ToList(), reglas);
+                salida.Add(new CalculoGasto(Vista(gruposDto, propuesta.Propuesta, null, tipoProveedor), s, proveedor, propuesta.Renglones));
+            }
+            catch (InvalidOperationException ex)
+            {
+                salida.Add(new CalculoGasto(Vista(gruposDto, null, ex.Message, tipoProveedor), s, proveedor, []));
+            }
+        }
+        return (salida, calculo.Configuracion);
+    }
+
+    /// <summary>"529566 PEAJES" → "PEAJES" (la nota de la FCJ).</summary>
+    private static string NombreSinCodigo(string nombre)
+    {
+        var partes = nombre.Trim().Split(' ', 2);
+        return partes.Length == 2 && partes[0].All(char.IsDigit) ? partes[1].Trim() : nombre.Trim();
+    }
+
+    public async Task<NecesidadesCatalogoGastoDto> NecesidadesCatalogoGastoAsync(CancellationToken ct = default)
+    {
+        var config = await ConfiguracionAsync(ct);
+        var codigos = (await db.TiposGiro.AsNoTracking().Where(t => t.Activo && !t.EsAnticipo).Select(t => t.CodigoCuenta).ToListAsync(ct))
+            .Select(c => c.Trim())
+            .SelectMany(c => c.Length > 6 ? new[] { c, c[..6] } : [c])
+            .Distinct()
+            .Order()
+            .ToList();
+        var nits = (await db.FacturasProveedor.AsNoTracking()
+                .Where(f => f.FechaEmision >= config.FechaInicio)
+                .Select(f => f.NitEmisor)
+                .Distinct()
+                .ToListAsync(ct))
+            .Select(LectorFacturaElectronica.NormalizarNit)
+            .Where(n => n.Length > 0)
+            .Distinct()
+            .Order()
+            .ToList();
+        return new NecesidadesCatalogoGastoDto(codigos, nits);
+    }
+
+    /// <summary>Reemplaza los productos de gasto (si vino alguno) y actualiza/agrega los proveedores.</summary>
+    public async Task<CatalogoGastoResultadoDto> SincronizarCatalogoGastoAsync(CatalogoGastoEntradaDto entrada, CancellationToken ct = default)
+    {
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        if (entrada.Productos.Count > 0)
+        {
+            db.ProductosGastoWorldOffice.RemoveRange(await db.ProductosGastoWorldOffice.ToListAsync(ct));
+            foreach (var p in entrada.Productos.DistinctBy(p => p.IdInventario))
+                db.ProductosGastoWorldOffice.Add(new ProductoGastoWorldOffice
+                {
+                    IdInventario = p.IdInventario,
+                    Codigo = Truncar(p.Codigo.Trim(), 30),
+                    Descripcion = Truncar(p.Descripcion.Trim(), 300),
+                    Unidad = NullSiVacio(p.Unidad, 30),
+                    CuentasJson = JsonSerializer.Serialize(p.Cuentas, OpcionesJson),
+                    FechaSincronizacion = ahora,
+                });
+        }
+
+        var idsTerceros = entrada.Terceros.Select(t => t.IdTercero).ToList();
+        var existentes = await db.TercerosProveedorWorldOffice.Where(t => idsTerceros.Contains(t.IdTercero)).ToDictionaryAsync(t => t.IdTercero, ct);
+        foreach (var t in entrada.Terceros.DistinctBy(t => t.IdTercero))
+        {
+            if (!existentes.TryGetValue(t.IdTercero, out var x))
+            {
+                x = new TerceroProveedorWorldOffice { IdTercero = t.IdTercero, Nit = "", Nombre = "" };
+                db.TercerosProveedorWorldOffice.Add(x);
+            }
+            x.Nit = Truncar(LectorFacturaElectronica.NormalizarNit(t.Nit), 20);
+            x.Nombre = Truncar(t.Nombre.Trim(), 300);
+            x.IdPropiedadRetencion = t.IdPropiedadRetencion;
+            x.AplicaReteIca = t.AplicaReteIca;
+            x.TarifaIca = t.TarifaIca;
+            x.Plazo = t.Plazo;
+            x.IdDireccion = t.IdDireccion;
+            x.ProductosRecientes = NullSiVacio(string.Join(",", t.ProductosRecientes.Select(c => c.Trim())), 300);
+            x.FechaSincronizacion = ahora;
+        }
+        await db.SaveChangesAsync(ct);
+        return new CatalogoGastoResultadoDto(entrada.Productos.Count, entrada.Terceros.Count);
+    }
+
     public async Task<PendientesFacturasCompraDto> ListarPendientesCreacionAsync(CancellationToken ct = default)
     {
         var config = await ConfiguracionAsync(ct);
@@ -436,8 +763,12 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
             config.CrearEnWorldOffice,
             pendientes.Count,
             config.CrearEnWorldOffice
-                ? pendientes.Select(c => new PendienteFacturaCompraDto(c.Id, c.Prefijo,
+                ? pendientes.Where(c => !c.EsGasto).Select(c => new PendienteFacturaCompraDto(c.Id, c.Prefijo,
                     JsonSerializer.Deserialize<FcjCongeladaDto>(c.DatosJson, OpcionesJson)!)).ToList()
+                : [],
+            config.CrearEnWorldOffice
+                ? pendientes.Where(c => c.EsGasto).Select(c => new PendienteFacturaGastoDto(c.Id, c.Prefijo,
+                    JsonSerializer.Deserialize<FcjGastoCongeladaDto>(c.DatosJson, OpcionesJson)!)).ToList()
                 : []);
     }
 
@@ -531,7 +862,8 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                 .ToListAsync(ct))
             .GroupBy(c => c.FacturaProveedorId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.Id).First());
-        var congeladas = creaciones.ToDictionary(p => p.Key, p => JsonSerializer.Deserialize<FcjCongeladaDto>(p.Value.DatosJson, OpcionesJson)!);
+        var congeladas = creaciones.Where(p => !p.Value.EsGasto)
+            .ToDictionary(p => p.Key, p => JsonSerializer.Deserialize<FcjCongeladaDto>(p.Value.DatosJson, OpcionesJson)!);
         var reservados = congeladas.Values.SelectMany(d => d.Renglones.Select(r => r.IdRenglonRpj)).ToHashSet();
 
         var pagadasConCaja = await OrdenesPagadasConCajaAsync(ct);
@@ -566,7 +898,6 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
         {
             var f = facturas.FirstOrDefault(x => x.Id == facturaId);
             if (f is null) continue; // fuera de la ventana de XML
-            var datos = congeladas[facturaId];
             var xml = new FacturaXml(f.Id, new FacturaElectronica(f.Cufe, f.Numero, f.TipoDocumento, f.FechaEmision,
                 f.NitEmisor, f.NombreEmisor, f.NitReceptor, f.Subtotal, f.Iva, f.Total, f.ReferenciaOrden, [],
                 f.ReteFuente, f.ReteIca, f.ReteIva));
@@ -578,6 +909,14 @@ public class FacturasProveedorService(AppDbContext db, TimeProvider reloj) : IFa
                     $"World Office no la aceptó: {creacion.MensajeError}"),
                 _ => (EstadoFacturaAutomatica.PorCrear, $"Aprobada por {creacion.AprobadoPor}; el Sincronizador la graba en WO en el próximo minuto."),
             };
+            if (creacion.EsGasto)
+            {
+                var gasto = JsonSerializer.Deserialize<FcjGastoCongeladaDto>(creacion.DatosJson, OpcionesJson)!;
+                aprobadas.Add(new ResultadoFacturaAutomatica(xml, estado, [], gasto.Propuesta, "FCJ de gasto. " + detalle,
+                    f.Subtotal - gasto.Propuesta.Base, f.Iva - gasto.Propuesta.Iva));
+                continue;
+            }
+            var datos = congeladas[facturaId];
             var subtotal = datos.Remisiones.Sum(MotorFacturasProveedor.Subtotal);
             aprobadas.Add(new ResultadoFacturaAutomatica(xml, estado, datos.Remisiones, datos.Propuesta, detalle,
                 f.Subtotal - subtotal, f.Iva - datos.Remisiones.Sum(MotorFacturasProveedor.Iva)));

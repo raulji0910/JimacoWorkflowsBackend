@@ -183,6 +183,76 @@ public class CreacionFacturaCompra
 
     [MaxLength(1000)]
     public string? MensajeError { get; set; }
+
+    /// <summary>
+    /// FCJ de GASTO (2026-12-09): factura de un proveedor sin remisión (servicios, peajes, papelería…) que se graba
+    /// como FC normal con un producto de servicio de WO por renglón, sin cruces. DatosJson es FcjGastoCongeladaDto.
+    /// false = la FCJ desde remisiones (CREM, FcjCongeladaDto).
+    /// </summary>
+    public bool EsGasto { get; set; }
+}
+
+/// <summary>
+/// Producto de SERVICIO de WO (Inventarios.IdInventarioClase = 3) que respalda una cuenta de gasto del selector del
+/// pago extraordinario (TiposGiro): en WO las FCJ de gasto no van contra una cuenta suelta sino contra un producto
+/// cuyo código es la cuenta (529566 PEAJES). Su contabilización para el documento FC da todas las cuentas: gasto, IVA,
+/// cuenta por pagar (2335xx), retenciones por concepto (2365xx con su base mínima y porcentaje de CCC_R_Tarifas) y
+/// ReteICA. Copia de solo lectura que sube el Sincronizador --conciliacion (se reemplaza completa).
+/// </summary>
+public class ProductoGastoWorldOffice
+{
+    public int Id { get; set; }
+
+    public int IdInventario { get; set; }
+
+    [MaxLength(30)]
+    public required string Codigo { get; set; }
+
+    [MaxLength(300)]
+    public required string Descripcion { get; set; }
+
+    [MaxLength(30)]
+    public string? Unidad { get; set; }
+
+    /// <summary>Las filas de CCC_Detalles del documento FC (contado y crédito) en JSON: CuentaContabilizacionGastoDto.</summary>
+    public required string CuentasJson { get; set; }
+
+    public DateTime FechaSincronizacion { get; set; }
+}
+
+/// <summary>
+/// Ficha tributaria en WO de un proveedor que mandó facturas electrónicas (para las FCJ de gasto, que no tienen RPJ de
+/// donde sacarla). La sube el Sincronizador --conciliacion para los NIT de los XML del módulo.
+/// </summary>
+public class TerceroProveedorWorldOffice
+{
+    public int Id { get; set; }
+
+    public int IdTercero { get; set; }
+
+    [MaxLength(20)]
+    public required string Nit { get; set; }
+
+    [MaxLength(300)]
+    public required string Nombre { get; set; }
+
+    /// <summary>Tipo de tercero para las retenciones (CCC_Retenciones: 3 persona jurídica, 5 gran contribuyente autorretenedor…).</summary>
+    public int? IdPropiedadRetencion { get; set; }
+
+    public bool AplicaReteIca { get; set; }
+
+    [Column(TypeName = "decimal(9,6)")]
+    public decimal TarifaIca { get; set; }
+
+    public int Plazo { get; set; }
+
+    public int? IdDireccion { get; set; }
+
+    /// <summary>Códigos de los productos de servicio de sus FCJ de gasto del último año, el más usado primero ("529566,529565").</summary>
+    [MaxLength(300)]
+    public string? ProductosRecientes { get; set; }
+
+    public DateTime FechaSincronizacion { get; set; }
 }
 
 /// <summary>

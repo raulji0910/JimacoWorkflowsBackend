@@ -314,6 +314,21 @@ public class JimacoAprobacionesClient(HttpClient http, string email, string pass
     public Task<DepuracionRemisionesResultadoDto> DepurarRemisionesProveedorAsync(DepuracionRemisionesEntradaDto entrada, CancellationToken ct = default) =>
         PostarAsync<DepuracionRemisionesResultadoDto>("api/sincronizacion/conciliacion/remisiones-proveedor/depurar", entrada, ct);
 
+    // ---- FCJ de gasto (2026-12-09): productos de servicio y fichas de proveedores ----
+
+    public async Task<NecesidadesCatalogoGastoDto> NecesidadesCatalogoGastoAsync(CancellationToken ct = default)
+    {
+        await AsegurarTokenAsync(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/sincronizacion/facturas-proveedor/gastos/necesidades");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _token);
+        using var response = await http.SendAsync(request, ct);
+        await LanzarSiErrorAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<NecesidadesCatalogoGastoDto>(JsonOpciones, ct))!;
+    }
+
+    public Task<CatalogoGastoResultadoDto> SincronizarCatalogoGastoAsync(CatalogoGastoEntradaDto entrada, CancellationToken ct = default) =>
+        PostarAsync<CatalogoGastoResultadoDto>("api/sincronizacion/facturas-proveedor/gastos/catalogo", entrada, ct);
+
     // ---- Catálogo de WO para crear documentos desde el portal (2026-11-25, modo --documentos) ----
 
     public async Task<EstadoCatalogoWODto> ObtenerEstadoCatalogoWOAsync(CancellationToken ct = default)
