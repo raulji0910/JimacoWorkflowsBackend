@@ -1085,6 +1085,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<int?>("InstanciaDocumentoId")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("LlegadasActualizadas")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("NitCliente")
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
@@ -1098,6 +1101,10 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("ProductosFueraDeCotizacion")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
 
                     b.Property<string>("Telefono")
                         .HasMaxLength(50)
@@ -1770,6 +1777,41 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.HasIndex("Empresa", "PrefijoOrigen", "IdAsientoContableOrigen");
 
                     b.ToTable("InstanciasDocumento");
+                });
+
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.LlegadaRenglon", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Cantidad")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("decimal(18,3)");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("NumeroOrdenCompra")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("NumeroRemisionProveedor")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("RenglonDocumentoVinculadoId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RenglonDocumentoVinculadoId");
+
+                    b.ToTable("LlegadasRenglon");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.LotePago", b =>
@@ -2688,7 +2730,19 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
 
+                    b.Property<decimal>("CantidadComprada")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("decimal(18,3)");
+
                     b.Property<decimal>("CantidadDisponible")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("decimal(18,3)");
+
+                    b.Property<decimal>("CantidadInventario")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("decimal(18,3)");
+
+                    b.Property<decimal>("CantidadRecibida")
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
 
@@ -2703,6 +2757,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
 
                     b.Property<int>("DocumentoVinculadoId")
                         .HasColumnType("int");
+
+                    b.Property<bool>("InventarioIncluyeLlegadas")
+                        .HasColumnType("bit");
 
                     b.Property<int>("Orden")
                         .HasColumnType("int");
@@ -4332,6 +4389,17 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Navigation("TipoDocumento");
                 });
 
+            modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.LlegadaRenglon", b =>
+                {
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.RenglonDocumentoVinculado", "RenglonDocumentoVinculado")
+                        .WithMany("Llegadas")
+                        .HasForeignKey("RenglonDocumentoVinculadoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RenglonDocumentoVinculado");
+                });
+
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.MovimientoCaja", b =>
                 {
                     b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.Usuario", "AnuladoPorUsuario")
@@ -4665,6 +4733,8 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.RenglonDocumentoVinculado", b =>
                 {
                     b.Navigation("DespachosRemision");
+
+                    b.Navigation("Llegadas");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.Rol", b =>

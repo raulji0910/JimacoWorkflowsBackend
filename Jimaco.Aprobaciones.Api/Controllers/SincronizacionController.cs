@@ -123,6 +123,20 @@ public class SincronizacionController(IInstanciaDocumentoService instanciaServic
         return Ok();
     }
 
+    // ---- Llegadas por RPJ a las Hojas de Alistamiento (2026-12-15) — solo Jimaco por ahora: a
+    // propósito NO está en PermitidosOtrasEmpresas. ----
+
+    [HttpGet("hojas-alistamiento/ocs-ligadas")]
+    public async Task<ActionResult<IReadOnlyList<OcLigadaHojaDto>>> ListarOcsLigadasHojaAlistamiento(CancellationToken ct) =>
+        Ok(await hojaAlistamientoService.ListarOcsLigadasAsync(ct, EmpresaSincronizador));
+
+    [HttpPost("hojas-alistamiento/llegadas")]
+    public async Task<IActionResult> AplicarLlegadasHojaAlistamiento(LlegadasHojaInputDto dto, CancellationToken ct)
+    {
+        await hojaAlistamientoService.AplicarLlegadasAsync(dto, ct, EmpresaSincronizador);
+        return Ok();
+    }
+
     // ---- Hojas de Alistamiento sin OC asociada (2026-10-21) ----
 
     [HttpPost("hojas-alistamiento/crear-sin-oc")]

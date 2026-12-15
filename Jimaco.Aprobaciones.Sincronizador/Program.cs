@@ -26,6 +26,11 @@ if (args.Contains("--conciliacion"))
 if (args.Contains("--documentos"))
     return await DocumentosRunner.EjecutarAsync(config, args);
 
+// ---- Llegadas por RPJ a las Hojas de Alistamiento, suelto (2026-12-15) — para probar contra QA sin
+// correr el resto del pase. En el pase normal corre si Alistamiento:LlegadasRpjActivo=true. ----
+if (args.Contains("--llegadas-ha"))
+    return await LlegadasHojaRunner.EjecutarAsync(config);
+
 var connectionStringWorldOffice = config["WorldOffice:ConnectionString"]
     ?? throw new InvalidOperationException("Falta configurar WorldOffice:ConnectionString.");
 var jimacoApiUrl = config["Jimaco:ApiBaseUrl"]
@@ -503,6 +508,21 @@ foreach (var p in pendientesRefresco)
         // Independiente por Cotización — si una falla, las demás se refrescan igual, y esta se
         // reintenta sola en la próxima corrida.
         Console.Error.WriteLine($"[{DateTime.Now:s}]   ERROR refrescando la Hoja de Alistamiento de la Cotización {p.NumeroReferencia}: {ex.Message}");
+    }
+}
+
+// ---- Llegadas por RPJ (2026-12-15): lo recibido de cada ítem sale de las RPJ que cruzan las OC de la
+// COT (ver LlegadasHojaRunner). Apagado por defecto; por ahora solo Jimaco. Va DESPUÉS del refresco
+// para repartir sobre los renglones ya actualizados. ----
+if (bool.TryParse(config["Alistamiento:LlegadasRpjActivo"], out var llegadasActivo) && llegadasActivo)
+{
+    try
+    {
+        await LlegadasHojaRunner.EjecutarFaseAsync(connectionStringWorldOffice, jimaco, config, t => Console.WriteLine($"[{DateTime.Now:s}] {t}"));
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"[{DateTime.Now:s}] ERROR en llegadas por RPJ: {ex.Message}");
     }
 }
 

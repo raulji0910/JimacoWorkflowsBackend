@@ -38,6 +38,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DocumentoVinculado> DocumentosVinculados => Set<DocumentoVinculado>();
     public DbSet<RenglonDocumentoVinculado> RenglonesDocumentoVinculado => Set<RenglonDocumentoVinculado>();
     public DbSet<RemisionRenglon> RemisionesRenglon => Set<RemisionRenglon>();
+    public DbSet<LlegadaRenglon> LlegadasRenglon => Set<LlegadaRenglon>();
     public DbSet<HistorialDisponible> HistorialDisponible => Set<HistorialDisponible>();
     public DbSet<BorradorPagoProveedor> BorradoresPagoProveedor => Set<BorradorPagoProveedor>();
     public DbSet<RelacionPago> RelacionesPago => Set<RelacionPago>();
@@ -299,6 +300,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(d => d.FechaCreacion).HasConversion(ConversorFechaUtc);
             e.Property(d => d.UltimaAlertaEnviada).HasConversion(ConversorFechaUtcNullable);
             e.Property(d => d.FechaCompletada).HasConversion(ConversorFechaUtcNullable);
+            e.Property(d => d.LlegadasActualizadas).HasConversion(ConversorFechaUtcNullable);
             // Hoja = (Empresa, Prefijo, Número): la COT 894 de Ferrealiados no es la de Jimaco.
             e.HasIndex(d => new { d.Empresa, d.PrefijoOrigen, d.NumeroReferencia });
 
@@ -315,6 +317,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(r => r.PorcentajeIva).HasPrecision(5, 4);
             e.Property(r => r.Total).HasPrecision(18, 2);
             e.Property(r => r.CantidadDisponible).HasPrecision(18, 3);
+            e.Property(r => r.CantidadRecibida).HasPrecision(18, 3);
+            e.Property(r => r.CantidadComprada).HasPrecision(18, 3);
+            e.Property(r => r.CantidadInventario).HasPrecision(18, 3);
 
             e.HasOne(r => r.DocumentoVinculado)
                 .WithMany(d => d.Renglones)
@@ -375,6 +380,17 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(h => h.CantidadNueva).HasPrecision(18, 3);
             e.Property(h => h.CantidadPorRestaurar).HasPrecision(18, 3);
             e.HasIndex(h => new { h.Empresa, h.PrefijoOrigen, h.NumeroReferencia, h.Codigo });
+        });
+
+        modelBuilder.Entity<LlegadaRenglon>(e =>
+        {
+            e.Property(r => r.Fecha).HasConversion(ConversorFechaUtc);
+            e.Property(r => r.Cantidad).HasPrecision(18, 3);
+
+            e.HasOne(r => r.RenglonDocumentoVinculado)
+                .WithMany(r => r.Llegadas)
+                .HasForeignKey(r => r.RenglonDocumentoVinculadoId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<RemisionRenglon>(e =>

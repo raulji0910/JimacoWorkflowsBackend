@@ -18,6 +18,8 @@ public class HistorialDisponible
     public const string OrigenRefrescoWO = "RefrescoWO";
     public const string OrigenRetiradoEnWO = "RetiradoEnWO";
     public const string OrigenRestauradoDesdeWO = "RestauradoDesdeWO";
+    /// <summary>2026-12-15: cambió lo recibido por RPJ (el Sincronizador recalculó las llegadas).</summary>
+    public const string OrigenLlegadaRpj = "LlegadaRPJ";
 
     public int Id { get; set; }
 

@@ -1338,6 +1338,8 @@ public class InstanciaDocumentoService(
 
             nueva.UltimaAlertaEnviada = hermana.UltimaAlertaEnviada;
             nueva.AvisoCompletaRemisionadaEnviado = hermana.AvisoCompletaRemisionadaEnviado;
+            nueva.LlegadasActualizadas = hermana.LlegadasActualizadas;
+            nueva.ProductosFueraDeCotizacion = hermana.ProductosFueraDeCotizacion;
 
             List<RenglonDocumentoVinculado> Candidatos(DocumentoVinculado doc, RenglonDocumentoVinculado r) =>
                 r.Codigo != null
@@ -1352,6 +1354,12 @@ public class InstanciaDocumentoService(
 
                 var origen = candidatos[posicion];
                 renglon.CantidadDisponible = Math.Min(origen.CantidadDisponible, renglon.Cantidad);
+                // Llegadas por RPJ (2026-12-15): también lo manual y lo recibido; el detalle OC/RPJ lo
+                // repone la siguiente sincronización de llegadas.
+                renglon.CantidadInventario = Math.Min(origen.CantidadInventario, renglon.Cantidad);
+                renglon.CantidadRecibida = Math.Min(origen.CantidadRecibida, renglon.Cantidad);
+                renglon.CantidadComprada = Math.Min(origen.CantidadComprada, renglon.Cantidad);
+                renglon.InventarioIncluyeLlegadas = origen.InventarioIncluyeLlegadas;
                 foreach (var despacho in origen.DespachosRemision)
                     renglon.DespachosRemision.Add(new RemisionRenglon
                     {

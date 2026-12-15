@@ -87,6 +87,8 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
     {
         var hoja = await db.DocumentosVinculados
             .Include(d => d.Renglones).ThenInclude(r => r.DespachosRemision)
+            .Include(d => d.Renglones).ThenInclude(r => r.Llegadas)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(d => d.Id == documentoVinculadoId, ct)
             ?? throw new KeyNotFoundException("Hoja de Alistamiento no encontrada.");
         await ExigirPermisoAsync(usuarioId, gestionar: false, hoja.Empresa, ct);
@@ -133,8 +135,178 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
                 r.Id, r.Codigo, r.Descripcion, r.Cantidad, r.UnidadMedida, r.CantidadDisponible,
                 r.DespachosRemision.Sum(x => x.CantidadRemisionada),
                 r.DespachosRemision.OrderBy(x => x.Fecha)
-                    .Select(x => new DespachoRemisionDto(x.NumeroRemision, x.Fecha, x.CantidadRemisionada)).ToList()
-            )).ToList());
+                    .Select(x => new DespachoRemisionDto(x.NumeroRemision, x.Fecha, x.CantidadRemisionada)).ToList(),
+                r.CantidadRecibida,
+                r.CantidadComprada,
+                InventarioVisible(r),
+                FaltaPorLlegar(r),
+                DebeSalirDeInventario(r),
+                r.Llegadas.OrderBy(x => x.Fecha).ThenBy(x => x.NumeroRemisionProveedor)
+                    .Select(x => new LlegadaRpjDto(x.NumeroOrdenCompra, x.NumeroRemisionProveedor, x.Fecha, x.Cantidad)).ToList(),
+                MarcadoAntesDeRpj(r)
+            )).ToList(),
+            UsaLlegadasRpj(hoja),
+            hoja.LlegadasActualizadas,
+            LeerFueraDeCotizacion(hoja.ProductosFueraDeCotizacion));
+    }
+
+    // ---- Llegadas por RPJ (2026-12-15) — ver DocumentoVinculado.LlegadasActualizadas ----
+
+    /// <summary>La hoja ya recibe llegadas por RPJ del Sincronizador (hoy solo el de Jimaco las manda).</summary>
+    private static bool UsaLlegadasRpj(DocumentoVinculado hoja) => hoja.LlegadasActualizadas is not null;
+
+    /// <summary>
+    /// Disponible = lo recibido por RPJ + lo que Logística sacó de inventario, sin pasar de lo pedido.
+    /// En renglones marcados antes de las RPJ (InventarioIncluyeLlegadas) lo marcado ya incluía lo que
+    /// llegó, así que cuenta el mayor de los dos, no la suma.
+    /// </summary>
+    internal static void RecalcularDisponible(RenglonDocumentoVinculado r)
+    {
+        var total = r.InventarioIncluyeLlegadas
+            ? Math.Max(r.CantidadInventario, r.CantidadRecibida)
+            : r.CantidadInventario + r.CantidadRecibida;
+        r.CantidadDisponible = Math.Max(0, Math.Min(r.Cantidad, total));
+    }
+
+    /// <summary>
+    /// Lo de inventario que se muestra: en un renglón marcado antes de las RPJ, solo la parte que lo
+    /// recibido no explica, y sin pasar de lo que puede salir de inventario (lo que la OC no compró).
+    /// </summary>
+    private static decimal InventarioVisible(RenglonDocumentoVinculado r) =>
+        r.InventarioIncluyeLlegadas ? Math.Min(Math.Max(0, r.CantidadInventario - r.CantidadRecibida), MaximoManual(r)) : r.CantidadInventario;
+
+    /// <summary>Lo marcado antes de las RPJ que todavía sostiene el disponible más allá de RPJ + inventario visible.</summary>
+    private static decimal? MarcadoAntesDeRpj(RenglonDocumentoVinculado r) =>
+        r.InventarioIncluyeLlegadas && r.CantidadDisponible > r.CantidadRecibida + InventarioVisible(r) ? r.CantidadInventario : null;
+
+    /// <summary>
+    /// Lo máximo que Logística puede marcar a mano (de inventario) en una hoja con RPJ: lo pedido menos
+    /// lo que compraron las OC ligadas (o lo recibido, si por RPJ llegó más de lo comprado).
+    /// </summary>
+    private static decimal MaximoManual(RenglonDocumentoVinculado r) => DebeSalirDeInventario(r);
+
+    private static decimal FaltaPorLlegar(RenglonDocumentoVinculado r) =>
+        Math.Max(0, Math.Min(r.CantidadComprada, r.Cantidad) - r.CantidadRecibida);
+
+    private static decimal DebeSalirDeInventario(RenglonDocumentoVinculado r) =>
+        Math.Max(0, r.Cantidad - Math.Max(r.CantidadComprada, r.CantidadRecibida));
+
+    private static IReadOnlyList<ProductoFueraDeCotizacionDto> LeerFueraDeCotizacion(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try { return System.Text.Json.JsonSerializer.Deserialize<List<ProductoFueraDeCotizacionDto>>(json) ?? []; }
+        catch (System.Text.Json.JsonException) { return []; }
+    }
+
+    private static string? EscribirFueraDeCotizacion(IReadOnlyList<ProductoFueraDeCotizacionDto> lista)
+    {
+        if (lista.Count == 0) return null;
+        // Tope de la columna (4000): se recortan los últimos si una OC trae muchísimos códigos ajenos.
+        var recortada = lista.ToList();
+        string json;
+        while ((json = System.Text.Json.JsonSerializer.Serialize(recortada)).Length > 4000 && recortada.Count > 1)
+            recortada.RemoveAt(recortada.Count - 1);
+        return json.Length > 4000 ? null : json;
+    }
+
+    /// <summary>
+    /// Todas las OC (no rechazadas) ligadas a alguna Hoja de la empresa. El Sincronizador lee en WO solo
+    /// las RPJ de estas OC, y una OC ligada a varias Hojas reparte entre ellas (ver RepartoLlegadasCotizacion).
+    /// </summary>
+    public async Task<IReadOnlyList<OcLigadaHojaDto>> ListarOcsLigadasAsync(CancellationToken ct = default, Empresa empresa = Empresa.Jimaco) =>
+        await db.DocumentosVinculados
+            .Where(d => d.Empresa == empresa && d.InstanciaDocumento != null
+                && d.InstanciaDocumento.Estado != EstadoInstanciaDocumento.Rechazado
+                && d.InstanciaDocumento.NumeroReferencia != null && d.InstanciaDocumento.PrefijoOrigen != null)
+            .Select(d => new OcLigadaHojaDto(d.PrefijoOrigen, d.NumeroReferencia, d.InstanciaDocumento!.PrefijoOrigen!, d.InstanciaDocumento.NumeroReferencia!))
+            .Distinct()
+            .ToListAsync(ct);
+
+    /// <summary>
+    /// El Sincronizador manda lo comprado y recibido por código de una COT (ya repartido entre las COT
+    /// de cada OC, ver RepartoLlegadasCotizacion). Se aplica a TODAS las copias del grupo; dentro de una
+    /// copia, si el código se repite, se llena primero el renglón de menor Orden. Idempotente: reemplaza
+    /// lo anterior (una RPJ anulada o editada en WO también se refleja).
+    /// </summary>
+    public async Task AplicarLlegadasAsync(LlegadasHojaInputDto dto, CancellationToken ct = default, Empresa empresa = Empresa.Jimaco)
+    {
+        var grupo = await db.DocumentosVinculados
+            .Include(d => d.Renglones).ThenInclude(r => r.DespachosRemision)
+            .Include(d => d.Renglones).ThenInclude(r => r.Llegadas)
+            .AsSplitQuery()
+            .Where(d => d.Empresa == empresa && d.PrefijoOrigen == dto.PrefijoOrigen && d.NumeroReferencia == dto.NumeroReferencia)
+            .ToListAsync(ct);
+        if (grupo.Count == 0) return;
+
+        var ahora = timeProvider.GetUtcNow().UtcDateTime;
+        var completasAntes = grupo.Where(EstaCompleta).Select(c => c.Id).ToHashSet();
+        var porCodigo = dto.Codigos.GroupBy(c => c.Codigo).ToDictionary(g => g.Key, g => g.First());
+        var fueraJson = EscribirFueraDeCotizacion(dto.FueraDeCotizacion);
+
+        var primera = true;
+        foreach (var copia in grupo.OrderBy(c => c.Id))
+        {
+            copia.LlegadasActualizadas = ahora;
+            copia.ProductosFueraDeCotizacion = fueraJson;
+
+            foreach (var renglonesCodigo in copia.Renglones.Where(r => r.Codigo != null).GroupBy(r => r.Codigo!))
+            {
+                porCodigo.TryGetValue(renglonesCodigo.Key, out var llegada);
+                var comprada = llegada?.Comprada ?? 0;
+                var recibida = llegada?.Recibida ?? 0;
+                var detalles = (llegada?.Detalle ?? []).Select(d => (d, resto: d.Cantidad)).ToList();
+
+                foreach (var r in renglonesCodigo.OrderBy(x => x.Orden))
+                {
+                    var anterior = r.CantidadDisponible;
+                    var darComprada = Math.Min(comprada, r.Cantidad);
+                    var darRecibida = Math.Min(recibida, r.Cantidad);
+                    comprada -= darComprada;
+                    recibida -= darRecibida;
+                    r.CantidadComprada = darComprada;
+                    r.CantidadRecibida = darRecibida;
+
+                    // El detalle (OC/RPJ) se reparte igual que la cantidad.
+                    r.Llegadas.Clear();
+                    var falta = darRecibida;
+                    for (var i = 0; i < detalles.Count && falta > 0; i++)
+                    {
+                        var (d, resto) = detalles[i];
+                        var tomar = Math.Min(resto, falta);
+                        if (tomar <= 0) continue;
+                        r.Llegadas.Add(new LlegadaRenglon
+                        {
+                            NumeroOrdenCompra = d.NumeroOrdenCompra,
+                            NumeroRemisionProveedor = d.NumeroRemisionProveedor,
+                            Fecha = d.Fecha,
+                            Cantidad = tomar
+                        });
+                        detalles[i] = (d, resto - tomar);
+                        falta -= tomar;
+                    }
+
+                    RecalcularDisponible(r);
+                    if (primera && anterior != r.CantidadDisponible)
+                        db.HistorialDisponible.Add(new HistorialDisponible
+                        {
+                            Empresa = copia.Empresa,
+                            PrefijoOrigen = copia.PrefijoOrigen,
+                            NumeroReferencia = copia.NumeroReferencia,
+                            Codigo = r.Codigo,
+                            Descripcion = r.Descripcion,
+                            CantidadAnterior = anterior,
+                            CantidadNueva = r.CantidadDisponible,
+                            Origen = HistorialDisponible.OrigenLlegadaRpj,
+                            Fecha = ahora
+                        });
+                }
+            }
+            primera = false;
+        }
+
+        MarcarFechaCompletada(grupo, completasAntes, ahora);
+        await db.SaveChangesAsync(ct);
+        await AvisarSiQuedoCompletaYRemisionadaAsync(grupo, ct);
     }
 
     public async Task ActualizarCantidadesAsync(int documentoVinculadoId, int usuarioId, ActualizarCantidadesDisponiblesDto dto, CancellationToken ct = default)
@@ -172,6 +344,18 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
                 throw new InvalidOperationException("La cantidad disponible no puede ser negativa.");
             if (cambio.CantidadDisponible > renglon.Cantidad)
                 throw new InvalidOperationException($"La cantidad disponible de \"{renglon.Descripcion}\" no puede superar la pedida ({renglon.Cantidad}).");
+            // Renglón marcado antes de las RPJ (opción A, se respeta): volver a guardar el mismo valor que
+            // muestra la pantalla no es una marca nueva — si no, un clic en el check bajaba 46 a 4.
+            if (renglon.InventarioIncluyeLlegadas && cambio.CantidadDisponible == InventarioVisible(renglon))
+                continue;
+
+            // Con llegadas por RPJ lo marcado a mano es solo lo de inventario, y solo por lo que las OC
+            // ligadas NO compraron (ajuste del usuario, 2026-12-15): lo comprado llega por RPJ aunque
+            // todavía no haya llegado.
+            if (UsaLlegadasRpj(hoja) && cambio.CantidadDisponible > MaximoManual(renglon))
+                throw new InvalidOperationException(MaximoManual(renglon) == 0
+                    ? $"\"{renglon.Descripcion}\" está cubierto por la OC: el disponible se suma solo cuando llegue por RPJ."
+                    : $"De \"{renglon.Descripcion}\" la OC compró {Math.Max(renglon.CantidadComprada, renglon.CantidadRecibida):0.###} de {renglon.Cantidad:0.###}: de inventario solo pueden salir {MaximoManual(renglon):0.###}.");
 
             // Bug real encontrado con datos de producción (2026-10-09, Hoja 16172): cuando un mismo
             // código aparece MÁS DE UNA VEZ en la propia hoja (dos renglones reales distintos con el
@@ -188,8 +372,12 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
 
             var posicion = ObtenerCandidatos(hoja).FindIndex(r => r.Id == renglon.Id);
 
+            // Lo que quedaría disponible con este valor manual (2026-12-15: manual + recibido por RPJ).
+            var disponibleAntes = renglon.CantidadDisponible;
+            var disponibleNuevo = Math.Min(renglon.Cantidad, cambio.CantidadDisponible + renglon.CantidadRecibida);
+
             // Bitácora (2026-11-09): una sola entrada por cambio, aunque se replique a varias copias.
-            if (renglon.CantidadDisponible != cambio.CantidadDisponible)
+            if (disponibleAntes != disponibleNuevo)
                 db.HistorialDisponible.Add(new HistorialDisponible
                 {
                     Empresa = hoja.Empresa,
@@ -197,8 +385,8 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
                     NumeroReferencia = hoja.NumeroReferencia,
                     Codigo = renglon.Codigo,
                     Descripcion = renglon.Descripcion,
-                    CantidadAnterior = renglon.CantidadDisponible,
-                    CantidadNueva = cambio.CantidadDisponible,
+                    CantidadAnterior = disponibleAntes,
+                    CantidadNueva = disponibleNuevo,
                     Origen = HistorialDisponible.OrigenUsuario,
                     UsuarioId = usuarioId,
                     NombreUsuario = nombreUsuario,
@@ -209,8 +397,10 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
             {
                 var candidatos = ObtenerCandidatos(copia);
                 var renglonCopia = posicion >= 0 && posicion < candidatos.Count ? candidatos[posicion] : candidatos.FirstOrDefault();
-                if (renglonCopia is not null)
-                    renglonCopia.CantidadDisponible = cambio.CantidadDisponible;
+                if (renglonCopia is null) continue;
+                renglonCopia.CantidadInventario = cambio.CantidadDisponible;
+                renglonCopia.InventarioIncluyeLlegadas = false;
+                RecalcularDisponible(renglonCopia);
             }
         }
 
@@ -564,6 +754,12 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
                 if (desdeDeposito) codigosRestaurados.Add(codigo);
             }
             var anteriorPorRenglon = listaVieja.Select(v => v.CantidadDisponible).ToList();
+            // Llegadas por RPJ (2026-12-15): lo manual (inventario) y lo recibido se reparten igual
+            // que el disponible; el detalle OC/RPJ lo repone la siguiente sincronización de llegadas.
+            var inventarioPorRepartir = desdeDeposito ? progresoDisponible : listaVieja.Sum(v => v.CantidadInventario);
+            var recibidaPorRepartir = listaVieja.Sum(v => v.CantidadRecibida);
+            var compradaPorRepartir = listaVieja.Sum(v => v.CantidadComprada);
+            var incluyeLlegadas = desdeDeposito || listaVieja.Any(v => v.InventarioIncluyeLlegadas);
 
             for (var i = 0; i < listaNueva.Count; i++)
             {
@@ -585,6 +781,17 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
                 var anterior = i < anteriorPorRenglon.Count ? anteriorPorRenglon[i] : 0m;
                 renglon.CantidadDisponible = aplicar;
                 progresoDisponible -= aplicar;
+
+                var inv = Math.Min(inventarioPorRepartir, nuevo.Cantidad);
+                var rec = Math.Min(recibidaPorRepartir, nuevo.Cantidad);
+                var com = Math.Min(compradaPorRepartir, nuevo.Cantidad);
+                inventarioPorRepartir -= inv;
+                recibidaPorRepartir -= rec;
+                compradaPorRepartir -= com;
+                renglon.CantidadInventario = inv;
+                renglon.CantidadRecibida = rec;
+                renglon.CantidadComprada = com;
+                renglon.InventarioIncluyeLlegadas = incluyeLlegadas;
 
                 if (desdeDeposito && aplicar > 0)
                     Registrar(nuevo.Codigo, nuevo.Descripcion, 0, aplicar, HistorialDisponible.OrigenRestauradoDesdeWO);
@@ -620,6 +827,9 @@ public class HojaAlistamientoService(AppDbContext db, IConfiguration configurati
 
             ActualizarCampos(renglon, nuevo);
             renglon.CantidadDisponible = Math.Min(renglon.CantidadDisponible, nuevo.Cantidad);
+            renglon.CantidadInventario = Math.Min(renglon.CantidadInventario, nuevo.Cantidad);
+            renglon.CantidadRecibida = Math.Min(renglon.CantidadRecibida, nuevo.Cantidad);
+            renglon.CantidadComprada = Math.Min(renglon.CantidadComprada, nuevo.Cantidad);
         }
 
         // Los que ya no aparecen en la lectura actual de WO sí se borran de verdad (ítem quitado de

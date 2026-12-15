@@ -281,6 +281,34 @@ public class JimacoAprobacionesClient(HttpClient http, string email, string pass
         await LanzarSiErrorAsync(response, ct);
     }
 
+    /// <summary>Llegadas por RPJ de una Hoja de Alistamiento (2026-12-15).</summary>
+    public async Task<IReadOnlyList<OcLigadaHojaDto>> ListarOcsLigadasHojaAlistamientoAsync(CancellationToken ct = default)
+    {
+        await AsegurarTokenAsync(ct);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/sincronizacion/hojas-alistamiento/ocs-ligadas");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _token);
+
+        using var response = await http.SendAsync(request, ct);
+        await LanzarSiErrorAsync(response, ct);
+
+        return (await response.Content.ReadFromJsonAsync<IReadOnlyList<OcLigadaHojaDto>>(JsonOpciones, ct))!;
+    }
+
+    public async Task AplicarLlegadasHojaAlistamientoAsync(LlegadasHojaInputDto dto, CancellationToken ct = default)
+    {
+        await AsegurarTokenAsync(ct);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/sincronizacion/hojas-alistamiento/llegadas")
+        {
+            Content = JsonContent.Create(dto, options: JsonOpciones)
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _token);
+
+        using var response = await http.SendAsync(request, ct);
+        await LanzarSiErrorAsync(response, ct);
+    }
+
     public async Task CrearHojaAlistamientoSinOcAsync(DocumentoVinculadoInputDto dto, CancellationToken ct = default)
     {
         await AsegurarTokenAsync(ct);

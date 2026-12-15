@@ -107,6 +107,23 @@ public class DocumentoVinculado
     /// </summary>
     public DateTime? FechaCompletada { get; set; }
 
+    // ---- Llegadas por RPJ (2026-12-15) — pedido real: Logística digitaba en la Hoja lo que iba
+    // llegando, y en bodega hacían la RPJ de lo mismo (doble trabajo; medido: 72 % de las marcas se
+    // hacían a ±4 h de la RPJ). Ahora el Sincronizador calcula lo recibido siguiendo COT → OC (por el
+    // NúmDocumentoExterno de la OC) → RPJ que cruza cada renglón de la OC, y Logística solo marca lo
+    // que sale de inventario. Por ahora solo Jimaco (ver HojaAlistamientoService.UsaLlegadasRpj). ----
+
+    /// <summary>Última vez (UTC) que el Sincronizador mandó las llegadas por RPJ de esta hoja; null = nunca (hoja vieja, o Ferrealiados).</summary>
+    public DateTime? LlegadasActualizadas { get; set; }
+
+    /// <summary>
+    /// JSON con lo que se compró/recibió en las OC de esta COT y NO está en la COT (otro código:
+    /// reemplazo, otra marca, o la OC trae un número de COT equivocado) — solo informativo para
+    /// Logística, no suma a ningún renglón. Lista de <c>ProductoFueraDeCotizacionDto</c>.
+    /// </summary>
+    [MaxLength(4000)]
+    public string? ProductosFueraDeCotizacion { get; set; }
+
     public ICollection<RenglonDocumentoVinculado> Renglones { get; set; } = [];
 }
 
@@ -141,6 +158,31 @@ public class RenglonDocumentoVinculado
     /// <summary>Cuánto tiene Transporte disponible de este ítem hoy — se va actualizando manualmente, no viene de World Office. La hoja se considera completa cuando esto alcanza <see cref="Cantidad"/> en TODOS sus renglones.</summary>
     public decimal CantidadDisponible { get; set; }
 
+    // ---- Llegadas por RPJ (2026-12-15) — ver DocumentoVinculado.LlegadasActualizadas. Desde acá
+    // CantidadDisponible es CALCULADA (HojaAlistamientoService.RecalcularDisponible):
+    // min(Cantidad, CantidadRecibida + CantidadInventario). Todo lo que ya leía CantidadDisponible
+    // (dashboard, alertas, "completa") sigue igual. ----
+
+    /// <summary>Lo que llegó por RPJ a las OC de esta COT, repartido a este renglón (lo calcula el Sincronizador).</summary>
+    public decimal CantidadRecibida { get; set; }
+
+    /// <summary>Lo comprado en las OC de esta COT para este renglón (repartido igual que lo recibido) — para saber si falta que llegue algo o si hay que sacarlo de inventario.</summary>
+    public decimal CantidadComprada { get; set; }
+
+    /// <summary>Lo que Logística marca a mano: lo que sale de inventario (antes de las RPJ, todo lo disponible).</summary>
+    public decimal CantidadInventario { get; set; }
+
+    /// <summary>
+    /// True en los renglones marcados ANTES de las llegadas por RPJ: ahí Logística marcaba todo junto
+    /// (lo que llegó + lo de bodega), así que CantidadInventario puede incluir lo que ahora trae la RPJ.
+    /// Mientras sea true, Disponible = max(Inventario, Recibida) en vez de la suma (no se cuenta dos
+    /// veces). Se apaga apenas Logística vuelve a marcar el renglón.
+    /// </summary>
+    public bool InventarioIncluyeLlegadas { get; set; }
+
+    /// <summary>De qué OC y RPJ vino lo recibido (se reemplaza entero en cada sincronización).</summary>
+    public ICollection<LlegadaRenglon> Llegadas { get; set; } = [];
+
     /// <summary>Remisiones reales de World Office que aportaron cantidad a este renglón (2026-10-26) — puede haber más de una si el ítem se despachó en partes. Este renglón se considera remisionado cuando la suma de <see cref="RemisionRenglon.CantidadRemisionada"/> alcanza <see cref="Cantidad"/>.</summary>
     public ICollection<RemisionRenglon> DespachosRemision { get; set; } = [];
 }
@@ -159,4 +201,23 @@ public class RemisionRenglon
     public DateTime Fecha { get; set; }
 
     public decimal CantidadRemisionada { get; set; }
+}
+
+/// <summary>Una llegada real por RPJ que aportó a un renglón de la Hoja (2026-12-15): OC → RPJ, con la cantidad repartida a esta COT.</summary>
+public class LlegadaRenglon
+{
+    public int Id { get; set; }
+
+    public int RenglonDocumentoVinculadoId { get; set; }
+    public RenglonDocumentoVinculado RenglonDocumentoVinculado { get; set; } = null!;
+
+    [MaxLength(50)]
+    public required string NumeroOrdenCompra { get; set; }
+
+    [MaxLength(50)]
+    public required string NumeroRemisionProveedor { get; set; }
+
+    public DateTime Fecha { get; set; }
+
+    public decimal Cantidad { get; set; }
 }

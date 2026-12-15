@@ -52,4 +52,13 @@ public interface IHojaAlistamientoService
     /// sigan siendo los mismos (ver nota en DocumentoVinculado).
     /// </summary>
     Task RefrescarDesdeWOAsync(DocumentoVinculadoInputDto dto, CancellationToken ct = default, Empresa empresa = Empresa.Jimaco);
+
+    /// <summary>Llegadas por RPJ: las OC de nuestro flujo ligadas a cada Hoja (las únicas cuyas RPJ cuentan).</summary>
+    Task<IReadOnlyList<OcLigadaHojaDto>> ListarOcsLigadasAsync(CancellationToken ct = default, Empresa empresa = Empresa.Jimaco);
+
+    /// <summary>
+    /// Llegadas por RPJ (2026-12-15): el Sincronizador manda lo comprado y recibido por código de una
+    /// COT (OC → RPJ en World Office) y se recalcula el disponible de cada renglón en todas las copias.
+    /// </summary>
+    Task AplicarLlegadasAsync(LlegadasHojaInputDto dto, CancellationToken ct = default, Empresa empresa = Empresa.Jimaco);
 }
