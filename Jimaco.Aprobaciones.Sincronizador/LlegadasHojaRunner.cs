@@ -24,8 +24,12 @@ public static class LlegadasHojaRunner
     private sealed record RecepcionRow(int RenglonOc, decimal DocumentoNumero, DateTime Fecha, decimal? Cantidad);
     private sealed record PedidoRow(decimal DocumentoNumero, string? Codigo, decimal? Cantidad);
 
-    /// <summary>Modo suelto: <c>Jimaco.Aprobaciones.Sincronizador.exe --llegadas-ha</c>.</summary>
-    public static async Task<int> EjecutarAsync(IConfiguration config)
+    /// <summary>
+    /// Modo suelto: <c>Jimaco.Aprobaciones.Sincronizador.exe --llegadas-ha</c>. Con <c>--simular</c> no
+    /// cambia NADA en el sistema: solo lee WO y la Api y deja un CSV con lo que haría (para revisar antes
+    /// de encender <c>Alistamiento:LlegadasRpjActivo</c> en producción).
+    /// </summary>
+    public static async Task<int> EjecutarAsync(IConfiguration config, bool simular = false)
     {
         string Requerido(string clave) => config[clave] ?? throw new InvalidOperationException($"Falta configurar {clave}.");
         void Log(string texto) => Console.WriteLine($"[{DateTime.Now:s}] {texto}");
@@ -35,7 +39,7 @@ public static class LlegadasHojaRunner
         var api = new JimacoAprobacionesClient(http, Requerido("Jimaco:UsuarioServicio:Email"), Requerido("Jimaco:UsuarioServicio:Password"));
         try
         {
-            await EjecutarFaseAsync(Requerido("WorldOffice:ConnectionString"), api, config, Log);
+            await EjecutarFaseAsync(Requerido("WorldOffice:ConnectionString"), api, config, Log, simular: simular);
             return 0;
         }
         catch (Exception ex)
@@ -45,7 +49,7 @@ public static class LlegadasHojaRunner
         }
     }
 
-    public static async Task EjecutarFaseAsync(string connectionString, JimacoAprobacionesClient api, IConfiguration config, Action<string> log, CancellationToken ct = default)
+    public static async Task EjecutarFaseAsync(string connectionString, JimacoAprobacionesClient api, IConfiguration config, Action<string> log, CancellationToken ct = default, bool simular = false)
     {
         var prefijoOc = config["Alistamiento:PrefijoOrdenCompra"] ?? "OC";
         var prefijoRpj = config["Alistamiento:PrefijoRemisionProveedor"] ?? "RPJ";
@@ -143,6 +147,12 @@ public static class LlegadasHojaRunner
         var resultado = RepartoLlegadasCotizacion.Repartir(entrada, pedidos, pendientes, prefijoCot);
         log($"Llegadas por RPJ: {ocsUsadas.Count} OC, {entrada.Sum(r => r.Recepciones.Count)} renglón(es) de {prefijoRpj}, {resultado.Count} hoja(s) a actualizar.");
 
+        if (simular)
+        {
+            EscribirSimulacion(resultado, pedidos, log);
+            return;
+        }
+
         int ok = 0, fallidas = 0;
         foreach (var (cot, dto) in resultado)
         {
@@ -159,5 +169,37 @@ public static class LlegadasHojaRunner
             }
         }
         log($"Llegadas por RPJ: {ok} hoja(s) actualizada(s){(fallidas > 0 ? $", {fallidas} con error" : "")}.");
+    }
+
+    /// <summary>CSV (separado por ";", abre directo en Excel) con lo que se aplicaría a cada Hoja. No escribe nada en la Api.</summary>
+    private static void EscribirSimulacion(IReadOnlyDictionary<string, Negocio.DTOs.LlegadasHojaInputDto> resultado,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>> pedidos, Action<string> log)
+    {
+        static string Q(string? t) => "\"" + (t ?? "").Replace("\"", "'") + "\"";
+        static string N(decimal d) => d.ToString("0.###", System.Globalization.CultureInfo.GetCultureInfo("es-CO"));
+        var lineas = new List<string> { "COT;Codigo;Pedida;Comprada en OC;Llego por RPJ;Falta por llegar;Maximo de inventario;Estado;Detalle" };
+        int cubiertos = 0, parciales = 0, sinOc = 0, llegados = 0;
+        foreach (var (cot, dto) in resultado.OrderBy(kv => decimal.TryParse(kv.Key, out var n) ? n : 0))
+        {
+            foreach (var c in dto.Codigos.OrderBy(c => c.Codigo))
+            {
+                var pedida = pedidos.TryGetValue(cot, out var p) ? p.GetValueOrDefault(c.Codigo) : 0;
+                var maximo = Math.Max(0, pedida - Math.Max(c.Comprada, c.Recibida));
+                var falta = Math.Max(0, Math.Min(c.Comprada, pedida) - c.Recibida);
+                var estado = c.Comprada <= 0 && c.Recibida <= 0 ? "Sin OC: todo manual"
+                    : maximo <= 0 ? (falta <= 0 ? "Llego completo por RPJ" : "Cubierto por OC (campo bloqueado)")
+                    : "OC no alcanza (manual parcial)";
+                if (c.Comprada <= 0 && c.Recibida <= 0) sinOc++; else if (maximo <= 0) cubiertos++; else parciales++;
+                if (c.Recibida > 0) llegados++;
+                var detalle = string.Join(" | ", c.Detalle.Select(d => $"OC {d.NumeroOrdenCompra} RPJ {d.NumeroRemisionProveedor} {d.Fecha:yyyy-MM-dd} x{N(d.Cantidad)}"));
+                lineas.Add($"{cot};{Q(c.Codigo)};{N(pedida)};{N(c.Comprada)};{N(c.Recibida)};{N(falta)};{N(maximo)};{estado};{Q(detalle)}");
+            }
+            foreach (var f in dto.FueraDeCotizacion)
+                lineas.Add($"{cot};{Q(f.Codigo)};0;{N(f.Comprada)};{N(f.Recibida)};0;0;Producto de la OC que NO esta en la COT;{Q($"OC {f.NumeroOrdenCompra}: {f.Descripcion}")}");
+        }
+        var archivo = Path.Combine(AppContext.BaseDirectory, $"simulacion-llegadas-{DateTime.Now:yyyyMMdd-HHmm}.csv");
+        File.WriteAllLines(archivo, lineas, new System.Text.UTF8Encoding(true));
+        log($"SIMULACION (no se cambio nada): {resultado.Count} hoja(s); por producto: {cubiertos} cubiertos por OC, {parciales} con OC que no alcanza, {sinOc} sin OC, {llegados} con algo llegado por RPJ.");
+        log($"Reporte: {archivo}");
     }
 }

@@ -29,7 +29,7 @@ if (args.Contains("--documentos"))
 // ---- Llegadas por RPJ a las Hojas de Alistamiento, suelto (2026-12-15) — para probar contra QA sin
 // correr el resto del pase. En el pase normal corre si Alistamiento:LlegadasRpjActivo=true. ----
 if (args.Contains("--llegadas-ha"))
-    return await LlegadasHojaRunner.EjecutarAsync(config);
+    return await LlegadasHojaRunner.EjecutarAsync(config, simular: args.Contains("--simular"));
 
 var connectionStringWorldOffice = config["WorldOffice:ConnectionString"]
     ?? throw new InvalidOperationException("Falta configurar WorldOffice:ConnectionString.");
