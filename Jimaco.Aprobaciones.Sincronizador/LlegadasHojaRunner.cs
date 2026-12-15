@@ -55,11 +55,17 @@ public static class LlegadasHojaRunner
         var prefijoRpj = config["Alistamiento:PrefijoRemisionProveedor"] ?? "RPJ";
         var prefijoCot = config["Alistamiento:PrefijoCotizacion"] ?? "COT";
 
-        var pendientes = (await api.ListarPendientesRefrescoAsync(ct))
-            .Where(p => string.Equals(p.PrefijoOrigen, prefijoCot, StringComparison.OrdinalIgnoreCase))
-            .Select(p => RepartoLlegadasCotizacion.Normalizar(p.NumeroReferencia))
+        // Solo las Hojas INCOMPLETAS que todavía tienen algo por REMISIONAR (pedido del usuario, 2026-12-15):
+        // una Hoja completa no tiene nada que sumar, y una ya remisionada toda salió al cliente — llenarla
+        // con las RPJ solo dispararía avisos de "completa y remisionada" de algo ya despachado.
+        HashSet<string> DeCotizacion(IEnumerable<(string Prefijo, string Numero)> lista) => lista
+            .Where(p => string.Equals(p.Prefijo, prefijoCot, StringComparison.OrdinalIgnoreCase))
+            .Select(p => RepartoLlegadasCotizacion.Normalizar(p.Numero))
             .ToHashSet();
-        log($"Llegadas por RPJ: {pendientes.Count} Hoja(s) de Alistamiento incompleta(s).");
+        var incompletas = DeCotizacion((await api.ListarPendientesRefrescoAsync(ct)).Select(p => (p.PrefijoOrigen, p.NumeroReferencia)));
+        var porRemisionar = DeCotizacion((await api.ListarPendientesRemisionAsync(ct)).Select(p => (p.PrefijoOrigen, p.NumeroReferencia)));
+        var pendientes = incompletas.Intersect(porRemisionar).ToHashSet();
+        log($"Llegadas por RPJ: {pendientes.Count} Hoja(s) incompleta(s) con algo por remisionar ({incompletas.Count - pendientes.Count} incompleta(s) ya remisionada(s) del todo se omiten).");
         if (pendientes.Count == 0) return;
 
         // Ajuste del usuario (2026-12-15): solo cuentan las OC LIGADAS a la Hoja en nuestro sistema (las
