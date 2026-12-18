@@ -1557,6 +1557,16 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.Property<int>("InstanciaDocumentoId")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("FechaLiberacion")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("LiberadaPorUsuarioId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("MotivoLiberacion")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<decimal>("Valor")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -1568,6 +1578,8 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                     b.HasKey("GiroCajaId", "InstanciaDocumentoId");
 
                     b.HasIndex("InstanciaDocumentoId");
+
+                    b.HasIndex("LiberadaPorUsuarioId");
 
                     b.ToTable("GirosCajaOrdenesCompra");
                 });
@@ -4323,9 +4335,16 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
 
+                    b.HasOne("Jimaco.Aprobaciones.Modelo.Entidades.Usuario", "LiberadaPorUsuario")
+                        .WithMany()
+                        .HasForeignKey("LiberadaPorUsuarioId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.Navigation("GiroCaja");
 
                     b.Navigation("InstanciaDocumento");
+
+                    b.Navigation("LiberadaPorUsuario");
                 });
 
             modelBuilder.Entity("Jimaco.Aprobaciones.Modelo.Entidades.HistorialAccion", b =>

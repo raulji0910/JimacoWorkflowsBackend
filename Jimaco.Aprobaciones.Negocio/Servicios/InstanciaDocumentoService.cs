@@ -278,8 +278,7 @@ public class InstanciaDocumentoService(
     {
         var instancia = await CargarConDetalle().FirstOrDefaultAsync(i => i.Id == id, ct)
             ?? throw new KeyNotFoundException("Documento no encontrado.");
-        var tieneGiro = await db.GirosCajaOrdenesCompra.AnyAsync(
-            o => o.InstanciaDocumentoId == instancia.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado, ct);
+        var tieneGiro = await ReglaGiroCaja.PagosVigentes(db).AnyAsync(o => o.InstanciaDocumentoId == instancia.Id, ct);
         return MapearDetalleDto(instancia, await ReglaGiroCaja.ExigeGiroAsync(db, instancia, instancia.PasoActualId, ct), tieneGiro);
     }
 
@@ -416,8 +415,8 @@ public class InstanciaDocumentoService(
 
                 // Cajas menores (2026-11-27 / 2026-12-01): la OC de contado se paga con un giro de la caja
                 // menor de su empresa — sin giro vigente no se aprueba. Qué paso y desde cuándo: ReglaGiroCaja.
-                if (await ReglaGiroCaja.ExigeGiroAsync(db, instancia, paso.Id, ct) && !await db.GirosCajaOrdenesCompra.AnyAsync(
-                        o => o.InstanciaDocumentoId == instancia.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado, ct))
+                if (await ReglaGiroCaja.ExigeGiroAsync(db, instancia, paso.Id, ct) && !await ReglaGiroCaja.PagosVigentes(db).AnyAsync(
+                        o => o.InstanciaDocumentoId == instancia.Id, ct))
                     throw new InvalidOperationException(
                         "Esta OC se paga con la caja menor: antes de aprobar, registrá el giro en Cajas (Nuevo giro → elegí esta OC).");
 

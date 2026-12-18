@@ -31,6 +31,13 @@ public static class ReglaGiroCaja
                         && i.PasoActualId != null && pasos.Contains(i.PasoActualId.Value));
     }
 
+    /// <summary>
+    /// Pagos de OC con giro VIGENTE: giro no anulado y la OC no liberada (lo pagado no quedó en 0 porque la plata
+    /// no se usó; 2026-12-18). Una OC liberada vuelve a esperar giro y se puede pagar en otro.
+    /// </summary>
+    public static IQueryable<GiroCajaOrdenCompra> PagosVigentes(AppDbContext db) =>
+        db.GirosCajaOrdenesCompra.Where(o => o.GiroCaja.Estado != EstadoGiroCaja.Anulado && (o.ValorPagado == null || o.ValorPagado != 0));
+
     /// <summary>¿Aprobar esta OC en <paramref name="pasoId"/> exige giro de caja? (no mira si ya lo tiene).</summary>
     public static async Task<bool> ExigeGiroAsync(AppDbContext db, InstanciaDocumento instancia, int? pasoId, CancellationToken ct)
     {

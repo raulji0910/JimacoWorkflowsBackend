@@ -87,9 +87,13 @@ public record RecibirVueltaDto(decimal Valor, string? Nota);
 
 public record AnularDto(string Motivo);
 
-/// <summary><paramref name="ValorPagado"/>: lo que de verdad se pagó (igual a <paramref name="Valor"/> si no hubo diferencia).</summary>
+/// <summary><paramref name="ValorPagado"/>: lo que de verdad se pagó (igual a <paramref name="Valor"/> si no hubo diferencia).
+/// <paramref name="Liberada"/> (2026-12-18): la plata de esta OC no se usó y la OC se puede pagar en otro giro
+/// (<paramref name="PagadaEnGiroNumero"/> = el giro que la pagó después, si ya hay uno).
+/// <paramref name="PuedeMarcarNoUsada"/>: el administrador puede ratificar aquí que esa plata no se usó.</summary>
 public record OrdenCompraGiroDto(int InstanciaDocumentoId, string? NumeroReferencia, string? Proveedor, decimal Valor, string? PasoActual,
-    decimal ValorPagado);
+    decimal ValorPagado, bool Liberada = false, DateTime? FechaLiberacion = null, string? LiberadaPor = null, string? MotivoLiberacion = null,
+    int? PagadaEnGiroNumero = null, bool PuedeMarcarNoUsada = false);
 
 /// <summary>OC de contado esperando el pago en efectivo del asistente (paso que exige giro) y sin giro todavía.</summary>
 public record OrdenCompraPendientePagoDto(int InstanciaDocumentoId, string? NumeroReferencia, string? Proveedor, decimal Valor,

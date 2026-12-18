@@ -539,8 +539,16 @@ public partial class CajaService(
             throw new InvalidOperationException("Las vueltas no son válidas (en pesos, sin centavos).");
         ValidarCuadre(giro.ValorEntregado, utilizado, giro.ValorVueltasRecibidas + nuevas);
 
+        var ahoraLegaliza = Ahora;
         foreach (var o in ordenes)
+        {
             o.ValorPagado = Pagado(o) == o.Valor ? null : Pagado(o);
+            // 2026-12-18: lo pagado en 0 = se ratifica que la plata de esa OC no se usó → la OC queda libre para otro giro.
+            o.FechaLiberacion = o.Liberada ? ahoraLegaliza : null;
+            o.LiberadaPorUsuarioId = o.Liberada ? usuarioId : null;
+            o.MotivoLiberacion = o.Liberada ? nota : null;
+        }
+        var liberadas = ordenes.Where(o => o.Liberada).Select(o => o.InstanciaDocumentoId).ToList();
         foreach (var gasto in otros)
             db.GastosAdicionalesGirosCaja.Add(new GastoAdicionalGiroCaja { GiroCajaId = giro.Id, ConceptoCajaId = gasto.ConceptoCajaId, Valor = gasto.Valor });
         var ocs = "Pago de " + string.Join(", ", ordenes.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"));
@@ -560,7 +568,63 @@ public partial class CajaService(
 
         await GuardarAsync(ct);
         await RevisarSaldoBajoAsync(caja, ct);
+        if (liberadas.Count > 0)
+            await AvisarOcLiberadasAsync(caja, giro.Id, liberadas, usuarioId, ct);
         return await GiroDtoAsync(caja.Id, giro.Id, ct, usuarioId);
+    }
+
+    /// <summary>
+    /// 2026-12-18 (pedido del usuario): "que esa OC se pueda llamar en otro recibo si se ratifica que la plata no fue
+    /// utilizada en esa OC". Para el giro de OC que ya quedó CERRADO (p. ej. girado por el valor exacto, que se cierra
+    /// solo y nunca pasa por "Legalizar con lo pagado"). Solo el administrador de la caja, con motivo: lo pagado por esa
+    /// OC queda en 0, esa plata vuelve a la caja como vuelta del giro y la OC vuelve a esperar giro. El resto del giro
+    /// no cambia. En WO no se toca nada.
+    /// </summary>
+    public async Task<GiroCajaDto> MarcarOcNoUsadaAsync(int cajaId, int giroId, int instanciaDocumentoId, AnularDto dto, int usuarioId, CancellationToken ct = default)
+    {
+        var (caja, _, _) = await CargarCajaAsync(cajaId, usuarioId, exigirAdministrador: true, ct);
+        var giro = await db.GirosCaja
+            .Include(g => g.OrdenesCompra).ThenInclude(o => o.InstanciaDocumento)
+            .FirstOrDefaultAsync(g => g.Id == giroId && g.CajaId == cajaId, ct)
+            ?? throw new KeyNotFoundException("No se encontró el giro.");
+        var motivo = Motivo(dto);
+        var o = giro.OrdenesCompra.FirstOrDefault(x => x.InstanciaDocumentoId == instanciaDocumentoId)
+            ?? throw new KeyNotFoundException("Esa OC no está en este giro.");
+        var oc = $"OC {o.InstanciaDocumento.NumeroReferencia}";
+        if (giro.Estado == EstadoGiroCaja.VueltaPendiente)
+            throw new InvalidOperationException($"El giro #{giro.Numero} tiene vuelta pendiente: usa \"Legalizar con lo pagado\" y pon 0 en la {oc}.");
+        if (giro.Estado != EstadoGiroCaja.Cerrado)
+            throw new InvalidOperationException($"El giro #{giro.Numero} no está cerrado.");
+        if (o.Liberada)
+            throw new InvalidOperationException($"La {oc} ya está marcada como no usada en este giro.");
+        if (!await EnPasoDeGiroAsync(caja.Empresa, o.InstanciaDocumento, ct))
+            throw new InvalidOperationException($"La {oc} ya se aprobó con este giro: no se puede marcar como no usada.");
+
+        var pagado = o.ValorPagado ?? o.Valor;
+        var devolver = Pesos(pagado);
+        o.ValorPagado = 0;
+        o.FechaLiberacion = Ahora;
+        o.LiberadaPorUsuarioId = usuarioId;
+        o.MotivoLiberacion = motivo;
+        giro.ValorLegalizado = Math.Max(0, (giro.ValorLegalizado ?? 0) - pagado);
+        if (devolver > 0)
+        {
+            giro.ValorVueltasRecibidas += devolver;
+            Mover(caja, TipoMovimientoCaja.Vuelta, devolver, usuarioId, Recortar($"Giro #{giro.Numero}: la {oc} no se usó. {motivo}", 500), giro);
+        }
+        else
+            caja.Version = Guid.NewGuid();
+        await GuardarAsync(ct);
+        await RevisarSaldoBajoAsync(caja, ct);
+        await AvisarOcLiberadasAsync(caja, giro.Id, [o.InstanciaDocumentoId], usuarioId, ct);
+        return await GiroDtoAsync(cajaId, giro.Id, ct, usuarioId);
+    }
+
+    /// <summary>¿La OC sigue sin aprobar, parada en el paso de quien gira la caja?</summary>
+    private async Task<bool> EnPasoDeGiroAsync(Empresa empresa, InstanciaDocumento oc, CancellationToken ct)
+    {
+        if (oc.Estado != EstadoInstanciaDocumento.EnProceso || oc.PasoActualId is not int paso) return false;
+        return await db.PasosFlujo.AsNoTracking().Where(p => p.Id == paso).Where(ReglaGiroCaja.PasoDeGiro(empresa)).AnyAsync(ct);
     }
 
     /// <summary>
@@ -735,7 +799,8 @@ public partial class CajaService(
         // rastro en el historial; editar valores no se permite. El candado de la OC aprobada se mantiene.
         // Ya se aprobó si salió del paso del rol que gira la caja (o terminó el flujo).
         var pasosDeGiro = await db.PasosFlujo.AsNoTracking().Where(ReglaGiroCaja.PasoDeGiro(caja.Empresa)).Select(p => p.Id).ToListAsync(ct);
-        var ocAvanzada = giro.OrdenesCompra.FirstOrDefault(o =>
+        // Las OC liberadas (su plata no se usó) ya no dependen de este giro: pudieron pagarse y aprobarse con otro.
+        var ocAvanzada = giro.OrdenesCompra.Where(o => !o.Liberada).FirstOrDefault(o =>
             o.InstanciaDocumento.Estado != EstadoInstanciaDocumento.EnProceso || o.InstanciaDocumento.PasoActualId is not int pasoOc || !pasosDeGiro.Contains(pasoOc));
         if (ocAvanzada is not null)
             throw new InvalidOperationException($"La OC {ocAvanzada.InstanciaDocumento.NumeroReferencia} ya se aprobó con este giro: no se puede anular.");
@@ -821,6 +886,27 @@ public partial class CajaService(
             {FormatoPesos.Miles(giro.ValorEntregado)} entregados a {H(giro.BeneficiarioCaja.Nombre)} ({H(giro.ConceptoCaja.Nombre)}).</p>
             <p>Motivo: <em>{H(giro.MotivoAnulacion)}</em></p>
             <p>El efectivo volvió a la caja. Si lo está corrigiendo, el giro nuevo aparece en la caja.</p>
+            """;
+        await AvisarResponsablesAsync(caja, asunto, cuerpo, ct, soloAdministradores: true);
+    }
+
+    /// <summary>OC cuya plata no se usó y quedaron libres para otro giro: se avisa a los administradores de la caja.</summary>
+    private async Task AvisarOcLiberadasAsync(Caja caja, int giroId, IReadOnlyList<int> ocIds, int usuarioId, CancellationToken ct)
+    {
+        var giro = await db.GirosCaja.AsNoTracking().Include(g => g.BeneficiarioCaja).FirstAsync(g => g.Id == giroId, ct);
+        var ordenes = await db.GirosCajaOrdenesCompra.AsNoTracking().Include(o => o.InstanciaDocumento)
+            .Where(o => o.GiroCajaId == giroId && ocIds.Contains(o.InstanciaDocumentoId)).ToListAsync(ct);
+        var quien = await db.Usuarios.AsNoTracking().Where(u => u.Id == usuarioId).Select(u => u.Nombre).FirstOrDefaultAsync(ct) ?? "Alguien";
+        var lista = string.Join(", ", ordenes.Select(o => $"OC {o.InstanciaDocumento.NumeroReferencia}"));
+        var asunto = $"[Jimaco Aprobaciones] {caja.Nombre}: {lista} del giro #{giro.Numero} no se usó y queda libre para otro giro";
+        var filas = string.Concat(ordenes.Select(o =>
+            $"<li>OC {H(o.InstanciaDocumento.NumeroReferencia)} · {H(o.InstanciaDocumento.Proveedor)} · {FormatoPesos.Miles(o.Valor)}</li>"));
+        var cuerpo = $"""
+            <p><strong>{H(quien)}</strong> ratificó que la plata de estas OC del giro <strong>#{giro.Numero}</strong>
+            ({H(giro.BeneficiarioCaja.Nombre)}) de la {H(caja.Nombre)} <strong>no se usó</strong>:</p>
+            <ul>{filas}</ul>
+            <p>Motivo: <em>{H(ordenes.FirstOrDefault()?.MotivoLiberacion)}</em></p>
+            <p>Esa plata volvió a la caja y las OC se pueden pagar en otro giro.</p>
             """;
         await AvisarResponsablesAsync(caja, asunto, cuerpo, ct, soloAdministradores: true);
     }
@@ -939,7 +1025,7 @@ public partial class CajaService(
         caja.ExigirGiroDesde is null
             ? db.InstanciasDocumento.AsNoTracking().Where(_ => false)
             : ReglaGiroCaja.OrdenesEnPasoDeGiro(db, caja.Empresa)
-                .Where(i => !db.GirosCajaOrdenesCompra.Any(o => o.InstanciaDocumentoId == i.Id && o.GiroCaja.Estado != EstadoGiroCaja.Anulado));
+                .Where(i => !ReglaGiroCaja.PagosVigentes(db).Any(o => o.InstanciaDocumentoId == i.Id));
 
     /// <summary>Aplica un movimiento con signo a la caja. Nunca deja la caja en negativo.</summary>
     private MovimientoCaja Mover(Caja caja, TipoMovimientoCaja tipo, decimal valorConSigno, int usuarioId, string? nota, GiroCaja? giro)
@@ -1016,8 +1102,20 @@ public partial class CajaService(
             .Include(x => x.Caja).Include(x => x.BeneficiarioCaja).Include(x => x.ConceptoCaja)
             .Include(x => x.GiradoPorUsuario).Include(x => x.LegalizadoPorUsuario).Include(x => x.AnuladoPorUsuario)
             .Include(x => x.OrdenesCompra).ThenInclude(o => o.InstanciaDocumento).ThenInclude(i => i.PasoActual)
+            .Include(x => x.OrdenesCompra).ThenInclude(o => o.LiberadaPorUsuario)
             .FirstOrDefaultAsync(x => x.Id == giroId && x.CajaId == cajaId, ct)
             ?? throw new KeyNotFoundException("No se encontró el giro.");
+        // OC liberadas: en qué giro se pagaron después (si ya).
+        var idsLiberadas = g.OrdenesCompra.Where(o => o.Liberada).Select(o => o.InstanciaDocumentoId).ToList();
+        var pagadasDespues = idsLiberadas.Count == 0 ? [] : await ReglaGiroCaja.PagosVigentes(db).AsNoTracking()
+            .Where(o => idsLiberadas.Contains(o.InstanciaDocumentoId) && o.GiroCajaId != giroId)
+            .Select(o => new { o.InstanciaDocumentoId, o.GiroCaja.Numero }).ToListAsync(ct);
+        // El administrador puede marcar "no se usó" en un giro cerrado, si la OC sigue sin aprobar.
+        var esAdmin = usuarioId is int uAdmin && (await PermisosAsync(uAdmin, ct)).Para(g.Caja.Empresa).Admin;
+        var enPaso = new HashSet<int>();
+        if (esAdmin && g.Estado == EstadoGiroCaja.Cerrado)
+            foreach (var o in g.OrdenesCompra.Where(o => !o.Liberada))
+                if (await EnPasoDeGiroAsync(g.Caja.Empresa, o.InstanciaDocumento, ct)) enPaso.Add(o.InstanciaDocumentoId);
         var otrosGastos = await db.GastosAdicionalesGirosCaja.AsNoTracking().Where(x => x.GiroCajaId == giroId).OrderBy(x => x.Id)
             .Select(x => new OtroGastoGiroResumenDto(x.ConceptoCajaId, x.ConceptoCaja.Nombre, x.Valor)).ToListAsync(ct);
         var movimientos = await ProyectarMovimientos(db.MovimientosCaja.AsNoTracking().Where(m => m.GiroCajaId == giroId).OrderBy(m => m.Fecha).ThenBy(m => m.Id))
@@ -1031,7 +1129,10 @@ public partial class CajaService(
             g.NotaLegalizacion, g.ValorVueltasRecibidas, g.VueltaPendiente, adjuntos.Count > 0, adjuntos.FirstOrDefault()?.NombreArchivo,
             g.FechaAnulacion, g.AnuladoPorUsuario?.Nombre, g.MotivoAnulacion,
             g.OrdenesCompra.Select(o => new OrdenCompraGiroDto(o.InstanciaDocumentoId, o.InstanciaDocumento.NumeroReferencia,
-                o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre, o.ValorPagado ?? o.Valor)).ToList(),
+                o.InstanciaDocumento.Proveedor, o.Valor, o.InstanciaDocumento.PasoActual?.Nombre, o.ValorPagado ?? o.Valor,
+                o.Liberada, o.FechaLiberacion, o.LiberadaPorUsuario?.Nombre, o.MotivoLiberacion,
+                pagadasDespues.FirstOrDefault(p => p.InstanciaDocumentoId == o.InstanciaDocumentoId)?.Numero,
+                enPaso.Contains(o.InstanciaDocumentoId))).ToList(),
             movimientos, adjuntos, usuarioId is int u && g.Estado != EstadoGiroCaja.Anulado && await PuedeAnularAsync(g, u, ct), otrosGastos);
     }
 

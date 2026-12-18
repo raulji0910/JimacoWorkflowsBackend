@@ -35,6 +35,8 @@ public interface ICajaService
     Task<(Stream Contenido, string NombreArchivo, string ContentType)> AbrirAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> EliminarAdjuntoAsync(int cajaId, int giroId, int adjuntoId, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> RecibirVueltaAsync(int cajaId, int giroId, RecibirVueltaDto dto, int usuarioId, CancellationToken ct = default);
+    /// <summary>El administrador ratifica que la plata de una OC de un giro cerrado no se usó: vuelve a la caja y la OC queda libre.</summary>
+    Task<GiroCajaDto> MarcarOcNoUsadaAsync(int cajaId, int giroId, int instanciaDocumentoId, AnularDto dto, int usuarioId, CancellationToken ct = default);
     Task<GiroCajaDto> AnularGiroAsync(int cajaId, int giroId, AnularDto dto, int usuarioId, CancellationToken ct = default);
     Task<(byte[] Pdf, string NombreArchivo)> GenerarPdfGiroAsync(int cajaId, int giroId, int usuarioId, CancellationToken ct = default);
 

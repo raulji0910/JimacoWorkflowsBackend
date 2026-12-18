@@ -1,4 +1,4 @@
-﻿using Jimaco.Aprobaciones.Modelo;
+using Jimaco.Aprobaciones.Modelo;
 using Jimaco.Aprobaciones.Modelo.Entidades;
 using Jimaco.Aprobaciones.Negocio.DTOs;
 using Jimaco.Aprobaciones.Negocio.Interfaces;
@@ -318,6 +318,108 @@ public class CajaServiceTests
         var otro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 60_000, null, [oc3.Id]), Girador);
         otro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, otro.Id, new(0, "No se usó", 60_000, [new PagoOrdenCompraGiroDto(oc3.Id, 0)]), Girador);
         Assert.Equal((EstadoGiroCaja.Cerrado, 0m), (otro.Estado, otro.ValorLegalizado));
+    }
+
+    // ---------------- OC liberada: la plata no se usó y se paga en otro giro (2026-12-18) ----------------
+
+    [Fact]
+    public async Task OcConPagadoCero_QuedaLibre_YSePagaEnOtroGiro()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc1) = CrearOc(c.Db, 170_000, numero: "20101");
+        var (_, oc2) = CrearOc(c.Db, 80_000, numero: "20102");
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 300_000, null, [oc1.Id, oc2.Id]), Girador);
+        Assert.Empty(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
+
+        giro = await c.Servicio.LegalizarGiroAsync(CajaJimaco, giro.Id, new(0, "El proveedor no tenía la mercancía", 130_000,
+            [new PagoOrdenCompraGiroDto(oc1.Id, 170_000), new PagoOrdenCompraGiroDto(oc2.Id, 0)]), Girador);
+
+        var liberada = giro.OrdenesCompra.Single(o => o.InstanciaDocumentoId == oc2.Id);
+        Assert.True(liberada.Liberada);
+        Assert.Equal("Asistente Gerencia", liberada.LiberadaPor);
+        Assert.Equal("El proveedor no tenía la mercancía", liberada.MotivoLiberacion);
+        Assert.False(giro.OrdenesCompra.Single(o => o.InstanciaDocumentoId == oc1.Id).Liberada);
+        // Vuelve a esperar giro (la otra no) y se avisa a los administradores.
+        Assert.Equal([oc2.Id], (await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador)).Select(o => o.InstanciaDocumentoId));
+        Assert.Contains(c.Avisos.Invocations, i => i.Arguments.OfType<string>().Any(a => a.Contains("queda libre para otro giro")));
+
+        var nuevo = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 80_000, null, [oc2.Id]), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, nuevo.Estado);
+        Assert.Empty(await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador));
+        var viejo = await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Admin);
+        Assert.Equal(nuevo.Numero, viejo.OrdenesCompra.Single(o => o.InstanciaDocumentoId == oc2.Id).PagadaEnGiroNumero);
+        // Con el giro nuevo ya no se puede volver a girar.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 80_000, null, [oc2.Id]), Girador));
+    }
+
+    [Fact]
+    public async Task GiroCerradoExacto_ElAdministradorMarcaLaOcComoNoUsada()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc1) = CrearOc(c.Db, 170_000, numero: "20101");
+        var (_, oc2) = CrearOc(c.Db, 30_000, numero: "20102");
+        // Girado por el valor exacto: se cierra solo, nunca pasa por "Legalizar con lo pagado".
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 200_000, null, [oc1.Id, oc2.Id]), Girador);
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(800_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+
+        // Solo el administrador (el girador no ve el botón ni puede).
+        Assert.All(giro.OrdenesCompra, o => Assert.False(o.PuedeMarcarNoUsada));
+        Assert.All((await c.Servicio.ObtenerGiroAsync(CajaJimaco, giro.Id, Admin)).OrdenesCompra, o => Assert.True(o.PuedeMarcarNoUsada));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            c.Servicio.MarcarOcNoUsadaAsync(CajaJimaco, giro.Id, oc2.Id, new AnularDto("No se compró"), Girador));
+        // Motivo obligatorio.
+        await Assert.ThrowsAnyAsync<Exception>(() => c.Servicio.MarcarOcNoUsadaAsync(CajaJimaco, giro.Id, oc2.Id, new AnularDto(" "), Admin));
+
+        giro = await c.Servicio.MarcarOcNoUsadaAsync(CajaJimaco, giro.Id, oc2.Id, new AnularDto("No se compró, devolvió la plata"), Admin);
+
+        Assert.Equal(EstadoGiroCaja.Cerrado, giro.Estado);
+        Assert.Equal(170_000, giro.ValorLegalizado);
+        Assert.Equal(30_000, giro.ValorVueltasRecibidas);
+        var o2 = giro.OrdenesCompra.Single(o => o.InstanciaDocumentoId == oc2.Id);
+        Assert.True(o2.Liberada);
+        Assert.Equal(0, o2.ValorPagado);
+        Assert.False(o2.PuedeMarcarNoUsada);
+        Assert.Equal("Gerente General", o2.LiberadaPor);
+        Assert.Contains(giro.Movimientos, m => m.Tipo == TipoMovimientoCaja.Vuelta && m.Valor == 30_000 && m.Nota!.Contains("OC 20102 no se usó"));
+        Assert.Equal(830_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        Assert.Equal([oc2.Id], (await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador)).Select(o => o.InstanciaDocumentoId));
+        // Dos veces no.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.MarcarOcNoUsadaAsync(CajaJimaco, giro.Id, oc2.Id, new AnularDto("otra vez"), Admin));
+
+        // Se paga en otro giro; anular el giro viejo después no toca el nuevo y deja la caja cuadrada.
+        await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 30_000, null, [oc2.Id]), Girador);
+        Assert.Equal(800_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        await c.Servicio.AnularGiroAsync(CajaJimaco, giro.Id, new AnularDto("Prueba"), Admin);
+        Assert.Equal(970_000, (await c.Servicio.ObtenerAsync(CajaJimaco, Admin)).SaldoActual);
+        Assert.Equal([oc1.Id], (await c.Servicio.OrdenesCompraPendientesAsync(CajaJimaco, Girador)).Select(o => o.InstanciaDocumentoId));
+    }
+
+    [Fact]
+    public async Task MarcarNoUsada_NoAplicaConVueltaPendienteNiConOcAprobada()
+    {
+        var c = Crear();
+        await Recargar(c, 1_000_000);
+        var (_, oc) = CrearOc(c.Db, 170_000);
+        var giro = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 200_000, null, [oc.Id]), Girador);
+        Assert.Equal(EstadoGiroCaja.VueltaPendiente, giro.Estado);
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.MarcarOcNoUsadaAsync(CajaJimaco, giro.Id, oc.Id, new AnularDto("x"), Admin));
+        Assert.Contains("Legalizar con lo pagado", e.Message);
+
+        var (paso, oc2) = CrearOc(c.Db, 50_000, numero: "20200");
+        var g2 = await c.Servicio.CrearGiroAsync(CajaJimaco, new CrearGiroCajaDto(1, 1, 50_000, null, [oc2.Id]), Girador);
+        // La OC ya salió del paso de la asistente (se aprobó con este giro).
+        var entidad = c.Db.InstanciasDocumento.Single(i => i.Id == oc2.Id);
+        entidad.PasoActualId = c.Db.PasosFlujo.Single(p => p.DefinicionFlujoId == paso.DefinicionFlujoId && p.Orden == 3).Id;
+        c.Db.SaveChanges();
+        Assert.False((await c.Servicio.ObtenerGiroAsync(CajaJimaco, g2.Id, Admin)).OrdenesCompra.Single().PuedeMarcarNoUsada);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            c.Servicio.MarcarOcNoUsadaAsync(CajaJimaco, g2.Id, oc2.Id, new AnularDto("x"), Admin));
     }
 
     [Fact]

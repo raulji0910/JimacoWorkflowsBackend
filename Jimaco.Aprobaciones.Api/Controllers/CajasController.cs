@@ -102,6 +102,10 @@ public class CajasController(ICajaService cajaService) : ControllerBase
     public async Task<ActionResult<GiroCajaDto>> RecibirVuelta(int cajaId, int giroId, RecibirVueltaDto dto, CancellationToken ct) =>
         Ok(await cajaService.RecibirVueltaAsync(cajaId, giroId, dto, UsuarioActualId, ct));
 
+    [HttpPost("{cajaId:int}/giros/{giroId:int}/ordenes/{instanciaDocumentoId:int}/no-usada")]
+    public async Task<ActionResult<GiroCajaDto>> MarcarOcNoUsada(int cajaId, int giroId, int instanciaDocumentoId, AnularDto dto, CancellationToken ct) =>
+        Ok(await cajaService.MarcarOcNoUsadaAsync(cajaId, giroId, instanciaDocumentoId, dto, UsuarioActualId, ct));
+
     [HttpPost("{cajaId:int}/giros/{giroId:int}/anular")]
     public async Task<ActionResult<GiroCajaDto>> AnularGiro(int cajaId, int giroId, AnularDto dto, CancellationToken ct) =>
         Ok(await cajaService.AnularGiroAsync(cajaId, giroId, dto, UsuarioActualId, ct));

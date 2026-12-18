@@ -312,4 +312,15 @@ public class GiroCajaOrdenCompra
     /// más o les cobran menos"). Null = se pagó exactamente <see cref="Valor"/>.
     /// </summary>
     public decimal? ValorPagado { get; set; }
+
+    /// <summary>
+    /// 2026-12-18 (pedido del usuario): si se ratifica que la plata de esta OC no se usó (lo pagado queda en 0),
+    /// la OC queda LIBERADA y se puede pagar en otro giro. Este giro conserva el rastro (quién, cuándo, motivo).
+    /// </summary>
+    public bool Liberada => ValorPagado == 0;
+    public DateTime? FechaLiberacion { get; set; }
+    public int? LiberadaPorUsuarioId { get; set; }
+    public Usuario? LiberadaPorUsuario { get; set; }
+    [MaxLength(500)]
+    public string? MotivoLiberacion { get; set; }
 }
