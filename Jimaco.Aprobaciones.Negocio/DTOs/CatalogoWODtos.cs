@@ -33,7 +33,11 @@ public record ExistenciaBodegaDto(string IdBodega, string Bodega, decimal Existe
 public record ProductoCatalogoDto(int IdInventario, string Codigo, string Descripcion, string UnidadMedida, decimal Iva,
     int? IdClasificacion, decimal Precio1, decimal ExistenciaTotal, IReadOnlyList<ExistenciaBodegaDto> Existencias);
 
-public record ClienteCatalogoDto(int IdTercero, string Identificacion, string Nombre);
+/// <summary>
+/// Plazo: días de crédito de la ficha en WO (null = aún no se conoce). IdFormaPagoSugerida: la que WO
+/// propone al elegir el cliente (la de la ficha; si no tiene, Crédito con plazo y Contado sin plazo).
+/// </summary>
+public record ClienteCatalogoDto(int IdTercero, string Identificacion, string Nombre, int? Plazo = null, int? IdFormaPagoSugerida = null);
 
 public record DireccionClienteDto(int IdDireccion, string? Direccion, string? Ciudad, string? Telefonos, bool Principal);
 

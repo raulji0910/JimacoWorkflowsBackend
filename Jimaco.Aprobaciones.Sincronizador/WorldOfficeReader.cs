@@ -448,16 +448,25 @@ public class WorldOfficeReader(string connectionString)
     /// </summary>
     public async Task<IReadOnlyList<TerceroRow>> ObtenerTercerosAsync(CancellationToken ct = default)
     {
-        const string sql = """
+        await using var conexion = new SqlConnection(connectionString);
+
+        // Forma de pago y plazo de la ficha (2026-12-17, para la cotización: WO los propone al elegir el
+        // cliente). Se piden solo si la base los tiene, para no romper otra empresa con otra versión de WO.
+        var conCondiciones = await conexion.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT CASE WHEN COL_LENGTH('Terceros','Plazo') IS NOT NULL AND COL_LENGTH('Terceros','IdFormaPago') IS NOT NULL THEN 1 ELSE 0 END;",
+            cancellationToken: ct)) == 1;
+        var condiciones = conCondiciones
+            ? ", CAST(t.IdFormaPago AS int) AS IdFormaPago, CAST(t.Plazo AS int) AS Plazo"
+            : "";
+        var sql = $"""
             SELECT t.IdTercero,
                    LTRIM(RTRIM(t.Identificacion)) AS Identificacion,
                    LTRIM(RTRIM(t.Nombre)) AS Nombre,
-                   LTRIM(RTRIM(t.Apellidos)) AS Apellidos
+                   LTRIM(RTRIM(t.Apellidos)) AS Apellidos{condiciones}
             FROM Terceros t
             WHERE t.Identificacion IS NOT NULL AND LTRIM(RTRIM(t.Identificacion)) <> '';
             """;
 
-        await using var conexion = new SqlConnection(connectionString);
         var filas = await conexion.QueryAsync<TerceroRow>(new CommandDefinition(sql, cancellationToken: ct));
         return filas.ToList();
     }

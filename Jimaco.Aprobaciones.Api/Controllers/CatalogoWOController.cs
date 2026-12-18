@@ -38,6 +38,11 @@ public class CatalogoWOController(ICatalogoWOService catalogoWOService, IConfigu
     public async Task<ActionResult<IReadOnlyList<ProductoCatalogoDto>>> BuscarProductos([FromQuery] string? buscar, CancellationToken ct) =>
         Ok(await catalogoWOService.BuscarProductosAsync(buscar ?? "", UsuarioActualId, ct));
 
+    /// <summary>Pegado desde Excel: resuelve muchos códigos exactos de una vez.</summary>
+    [HttpPost("productos/por-codigo")]
+    public async Task<ActionResult<IReadOnlyList<ProductoCatalogoDto>>> BuscarProductosPorCodigo(IReadOnlyList<string> codigos, CancellationToken ct) =>
+        Ok(await catalogoWOService.BuscarProductosPorCodigoAsync(codigos ?? [], UsuarioActualId, ct));
+
     [HttpGet("clientes")]
     public async Task<ActionResult<IReadOnlyList<ClienteCatalogoDto>>> BuscarClientes([FromQuery] string? buscar, CancellationToken ct) =>
         Ok(await catalogoWOService.BuscarClientesAsync(buscar ?? "", UsuarioActualId, ct));

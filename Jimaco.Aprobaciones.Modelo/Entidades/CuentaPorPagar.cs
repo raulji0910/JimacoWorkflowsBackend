@@ -359,6 +359,12 @@ public class TerceroWO
 
     [MaxLength(300)]
     public required string Nombre { get; set; }
+
+    /// <summary>Forma de pago de la ficha del tercero en WO (casi siempre vacía).</summary>
+    public int? IdFormaPagoWO { get; set; }
+
+    /// <summary>Plazo de crédito (días) de la ficha en WO: WO lo usa como vencimiento de la COT. Null = no se conoce aún.</summary>
+    public int? Plazo { get; set; }
 }
 
 /// <summary>Cuándo se tomó la foto vigente (una sola fila) — para mostrar "Actualizado hace X minutos".</summary>

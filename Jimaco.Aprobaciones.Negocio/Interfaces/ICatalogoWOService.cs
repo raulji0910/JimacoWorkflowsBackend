@@ -14,6 +14,8 @@ public interface ICatalogoWOService
     // Portal (Rol.PuedeCrearCotizaciones).
     Task<CatalogoCotizacionDto> ObtenerCatalogoCotizacionAsync(int usuarioId, CancellationToken ct = default);
     Task<IReadOnlyList<ProductoCatalogoDto>> BuscarProductosAsync(string texto, int usuarioId, CancellationToken ct = default);
+    /// <summary>Productos activos con esos códigos exactos (pegado desde Excel). Los que no existan no vienen.</summary>
+    Task<IReadOnlyList<ProductoCatalogoDto>> BuscarProductosPorCodigoAsync(IReadOnlyList<string> codigos, int usuarioId, CancellationToken ct = default);
     Task<IReadOnlyList<ClienteCatalogoDto>> BuscarClientesAsync(string texto, int usuarioId, CancellationToken ct = default);
     Task<IReadOnlyList<DireccionClienteDto>> ListarDireccionesAsync(int idTercero, int usuarioId, CancellationToken ct = default);
 }

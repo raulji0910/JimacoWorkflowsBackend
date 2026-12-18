@@ -69,6 +69,12 @@ public class TerceroRow
     public string? Apellidos { get; set; }
     public string? Identificacion { get; set; }
 
+    /// <summary>Forma de pago de la ficha del tercero (casi siempre vacía) — solo la trae ObtenerTercerosAsync.</summary>
+    public int? IdFormaPago { get; set; }
+
+    /// <summary>Plazo de crédito en días de la ficha del tercero — WO lo usa para el vencimiento de la COT.</summary>
+    public int? Plazo { get; set; }
+
     /// <summary>Nombre para mostrar: para una empresa "Nombre" ya trae la razón social completa y "Apellidos" queda vacío; para una persona se concatenan.</summary>
     public string NombreCompleto => string.IsNullOrWhiteSpace(Apellidos) ? Nombre ?? "" : $"{Nombre} {Apellidos}".Trim();
 }

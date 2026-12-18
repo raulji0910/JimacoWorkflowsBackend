@@ -738,6 +738,16 @@ public class CuentasPorPagarService(AppDbContext db, IInstanciaDocumentoService 
 
     public async Task GuardarTercerosAsync(IReadOnlyList<TerceroWOInputDto> terceros, CancellationToken ct = default)
     {
+        // Un Sincronizador anterior (sin forma de pago ni plazo) no debe borrar lo que trajo uno nuevo:
+        // si el lote no trae condiciones, se conservan las que ya había por tercero.
+        var traeCondiciones = terceros.Any(t => t.Plazo is not null || t.IdFormaPago is not null);
+        var anteriores = traeCondiciones
+            ? new Dictionary<int, (int? IdFormaPago, int? Plazo)>()
+            : await db.TercerosWO.AsNoTracking()
+                .Where(t => t.Plazo != null || t.IdFormaPagoWO != null)
+                .Select(t => new { t.IdTerceroWO, t.IdFormaPagoWO, t.Plazo })
+                .ToDictionaryAsync(t => t.IdTerceroWO, t => (IdFormaPago: t.IdFormaPagoWO, t.Plazo), ct);
+
         var limpios = terceros
             .Where(t => !string.IsNullOrWhiteSpace(t.Identificacion))
             .GroupBy(t => t.IdTerceroWO)
@@ -746,7 +756,9 @@ public class CuentasPorPagarService(AppDbContext db, IInstanciaDocumentoService 
             {
                 IdTerceroWO = t.IdTerceroWO,
                 Identificacion = Recortar(t.Identificacion.Trim(), 30)!,
-                Nombre = Recortar(string.IsNullOrWhiteSpace(t.Nombre) ? t.Identificacion.Trim() : t.Nombre.Trim(), 300)!
+                Nombre = Recortar(string.IsNullOrWhiteSpace(t.Nombre) ? t.Identificacion.Trim() : t.Nombre.Trim(), 300)!,
+                IdFormaPagoWO = traeCondiciones ? t.IdFormaPago : anteriores.GetValueOrDefault(t.IdTerceroWO).IdFormaPago,
+                Plazo = traeCondiciones ? t.Plazo : anteriores.GetValueOrDefault(t.IdTerceroWO).Plazo
             })
             .ToList();
 

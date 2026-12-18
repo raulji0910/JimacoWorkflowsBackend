@@ -3099,6 +3099,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("IdFormaPagoWO")
+                        .HasColumnType("int");
+
                     b.Property<int>("IdTerceroWO")
                         .HasColumnType("int");
 
@@ -3111,6 +3114,9 @@ namespace Jimaco.Aprobaciones.Modelo.Migraciones
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
+
+                    b.Property<int?>("Plazo")
+                        .HasColumnType("int");
 
                     b.HasKey("Id");
 

@@ -220,7 +220,8 @@ public record TipoGiroDto(int Id, string Nombre, bool EsAnticipo, string CodigoC
 
 public record TerceroWODto(int IdTerceroWO, string Identificacion, string Nombre);
 
-public record TerceroWOInputDto(int IdTerceroWO, string Identificacion, string Nombre);
+/// <summary>IdFormaPago/Plazo: ficha del tercero (2026-12-17). Un Sincronizador anterior no los manda (null).</summary>
+public record TerceroWOInputDto(int IdTerceroWO, string Identificacion, string Nombre, int? IdFormaPago = null, int? Plazo = null);
 
 public record CrearPagoExtraordinarioDto(int IdTerceroWO, decimal Valor, int TipoGiroId, string Concepto);
 

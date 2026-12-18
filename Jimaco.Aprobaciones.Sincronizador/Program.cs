@@ -697,7 +697,7 @@ if (!(bool.TryParse(config["CuentasPorPagar:Activo"], out var cxpTercerosActivo)
             var terceros = await lector.ObtenerTercerosAsync();
             await jimaco.EnviarTercerosAsync(terceros
                 .Where(t => !string.IsNullOrWhiteSpace(t.Identificacion))
-                .Select(t => new TerceroWOInputDto(t.IdTercero, t.Identificacion!.Trim(), t.NombreCompleto.Trim()))
+                .Select(t => new TerceroWOInputDto(t.IdTercero, t.Identificacion!.Trim(), t.NombreCompleto.Trim(), t.IdFormaPago, t.Plazo))
                 .ToList());
             Console.WriteLine($"[{DateTime.Now:s}] Catálogo de terceros enviado: {terceros.Count} tercero(s).");
         }

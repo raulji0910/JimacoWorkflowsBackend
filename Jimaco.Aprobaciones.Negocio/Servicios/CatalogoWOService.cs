@@ -14,6 +14,7 @@ namespace Jimaco.Aprobaciones.Negocio.Servicios;
 public class CatalogoWOService(AppDbContext db, TimeProvider reloj) : ICatalogoWOService
 {
     private const int MaximoResultados = 30;
+    private const int MaximoCodigosPegados = 500;
     private const string TipoDocumentoCotizacion = "COT";
 
     // ---------------- Sincronizador ----------------
@@ -169,6 +170,29 @@ public class CatalogoWOService(AppDbContext db, TimeProvider reloj) : ICatalogoW
             .Take(MaximoResultados)
             .ToListAsync(ct);
 
+        return await ConExistenciasAsync(productos, ct);
+    }
+
+    public async Task<IReadOnlyList<ProductoCatalogoDto>> BuscarProductosPorCodigoAsync(IReadOnlyList<string> codigos, int usuarioId, CancellationToken ct = default)
+    {
+        await ExigirPermisoAsync(usuarioId, ct);
+        var buscados = codigos
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct()
+            .Take(MaximoCodigosPegados)
+            .ToList();
+        if (buscados.Count == 0) return [];
+
+        var productos = await db.ProductosWO.AsNoTracking()
+            .Where(p => p.Activo && buscados.Contains(p.Codigo.ToUpper()))
+            .OrderBy(p => p.Codigo)
+            .ToListAsync(ct);
+        return await ConExistenciasAsync(productos, ct);
+    }
+
+    private async Task<IReadOnlyList<ProductoCatalogoDto>> ConExistenciasAsync(List<ProductoWO> productos, CancellationToken ct)
+    {
         var ids = productos.Select(p => p.IdInventarioWO).ToList();
         var bodegas = await db.BodegasWO.AsNoTracking().ToDictionaryAsync(b => b.IdBodegaWO, b => b.Nombre, ct);
         var existencias = (await db.ExistenciasWO.AsNoTracking().Where(e => ids.Contains(e.IdInventarioWO)).ToListAsync(ct))
@@ -196,13 +220,34 @@ public class CatalogoWOService(AppDbContext db, TimeProvider reloj) : ICatalogoW
         foreach (var palabra in palabras)
             consulta = consulta.Where(t => t.Nombre.ToUpper().Contains(palabra) || t.Identificacion.StartsWith(palabra));
 
-        return await consulta
+        var terceros = await consulta
             .OrderBy(t => t.Identificacion == buscado ? 0 : 1)
             .ThenBy(t => t.Nombre)
             .Take(MaximoResultados)
-            .Select(t => new ClienteCatalogoDto(t.IdTerceroWO, t.Identificacion, t.Nombre))
             .ToListAsync(ct);
+        var formasPago = await db.FormasPagoWO.AsNoTracking().ToListAsync(ct);
+        return terceros
+            .Select(t => new ClienteCatalogoDto(t.IdTerceroWO, t.Identificacion, t.Nombre, t.Plazo,
+                FormaPagoSugerida(t.IdFormaPagoWO, t.Plazo, formasPago)))
+            .ToList();
     }
+
+    /// <summary>
+    /// La forma de pago que WO propone al elegir el cliente (medido en las COT de WO, 2026-12-17): la de la
+    /// ficha del tercero; si no tiene, Crédito cuando tiene plazo y Contado cuando no. Null si no se sabe.
+    /// </summary>
+    public static int? FormaPagoSugerida(int? idFormaPagoTercero, int? plazo, IReadOnlyList<FormaPagoWO> formasPago)
+    {
+        if (idFormaPagoTercero is int propia && formasPago.Any(f => f.IdFormaPagoWO == propia)) return propia;
+        if (plazo is null) return null;
+        var buscada = plazo > 0 ? "CREDITO" : "CONTADO";
+        return formasPago.FirstOrDefault(f => SinTildes(f.Nombre) == buscada)?.IdFormaPagoWO;
+    }
+
+    private static string SinTildes(string texto) =>
+        new string(texto.Trim().ToUpperInvariant().Normalize(System.Text.NormalizationForm.FormD)
+            .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+            .ToArray());
 
     public async Task<IReadOnlyList<DireccionClienteDto>> ListarDireccionesAsync(int idTercero, int usuarioId, CancellationToken ct = default)
     {

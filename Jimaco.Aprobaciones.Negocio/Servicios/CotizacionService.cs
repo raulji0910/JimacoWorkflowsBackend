@@ -86,6 +86,9 @@ public class CotizacionService(AppDbContext db, TimeProvider reloj) : ICotizacio
         if (string.IsNullOrWhiteSpace(usuario.UsuarioWO) || usuario.IdTerceroWO is null)
             throw new InvalidOperationException("Tu usuario no tiene configurado el usuario y el tercero de World Office (\"elaborado por\"). Pedíselo al administrador.");
 
+        // El plazo del cliente pudo cambiar en WO desde que se guardó el borrador.
+        cotizacion.VigenciaDias = await VigenciaAsync(cotizacion.IdTerceroWO, cotizacion.VigenciaDias, ct);
+
         var errores = new List<string>();
         if (cotizacion.IdTerceroWO is null) errores.Add("Falta el cliente.");
         if (cotizacion.IdFormaPagoWO is null) errores.Add("Falta la forma de pago.");
@@ -293,7 +296,7 @@ public class CotizacionService(AppDbContext db, TimeProvider reloj) : ICotizacio
         }
 
         cotizacion.Concepto = string.IsNullOrWhiteSpace(dto.Concepto) ? ConceptoPorDefecto : Recortar(dto.Concepto.Trim(), 500);
-        cotizacion.VigenciaDias = dto.VigenciaDias;
+        cotizacion.VigenciaDias = await VigenciaAsync(cotizacion.IdTerceroWO, dto.VigenciaDias, ct);
 
         // "Más Datos": solo los campos en uso de la COT en WO. Un campo que WO dejó de usar (el catálogo se
         // refresca cada hora) se descarta sin error: la vendedora ya no lo ve en pantalla y no podría corregirlo.
@@ -371,6 +374,18 @@ public class CotizacionService(AppDbContext db, TimeProvider reloj) : ICotizacio
             .AnyAsync(ur => ur.UsuarioId == usuarioId && ur.Usuario.Activo && ur.Rol.Activo && ur.Rol.PuedeCrearCotizaciones, ct);
         if (!tienePermiso)
             throw new UnauthorizedAccessException("No tenés permiso para crear cotizaciones.");
+    }
+
+    /// <summary>
+    /// Días de vencimiento de la COT (2026-12-17): como en WO, el plazo de crédito de la ficha del cliente
+    /// (MAFER 45 → vence a 45 días; sin plazo → 0). Si el catálogo aún no trae el plazo, queda lo que había.
+    /// </summary>
+    private async Task<int> VigenciaAsync(int? idTercero, int actual, CancellationToken ct)
+    {
+        int? plazo = null;
+        if (idTercero is int id)
+            plazo = await db.TercerosWO.AsNoTracking().Where(t => t.IdTerceroWO == id).Select(t => t.Plazo).FirstOrDefaultAsync(ct);
+        return Math.Clamp(plazo ?? actual, 0, 365);
     }
 
     private static CotizacionDto Mapear(Cotizacion c)

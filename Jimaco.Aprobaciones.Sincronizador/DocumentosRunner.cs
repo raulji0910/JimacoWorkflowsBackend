@@ -100,7 +100,7 @@ public static class DocumentosRunner
                 var terceros = await new WorldOfficeReader(Requerido("WorldOffice:ConnectionString")).ObtenerTercerosAsync();
                 await api.EnviarTercerosAsync(terceros
                     .Where(t => !string.IsNullOrWhiteSpace(t.Identificacion))
-                    .Select(t => new TerceroWOInputDto(t.IdTercero, t.Identificacion!.Trim(), t.NombreCompleto.Trim()))
+                    .Select(t => new TerceroWOInputDto(t.IdTercero, t.Identificacion!.Trim(), t.NombreCompleto.Trim(), t.IdFormaPago, t.Plazo))
                     .ToList());
                 Log($"Clientes: {terceros.Count} terceros de WO.");
             }
